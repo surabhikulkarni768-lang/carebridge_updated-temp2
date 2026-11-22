@@ -109,6 +109,7 @@ export const AdminDashboard: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
+  const [sosOnlyFilter, setSosOnlyFilter] = useState(false);
   const [userRoleFilter, setUserRoleFilter] = useState<string>('all');
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -608,7 +609,9 @@ export const AdminDashboard: React.FC = () => {
       c.priority === priorityFilter ||
       (priorityFilter === 'Critical' && c.urgencyLevel === 'immediate');
 
-    return matchesSearch && matchesStatus && matchesPriority;
+    const matchesSos = !sosOnlyFilter || Boolean(c.isSos);
+
+    return matchesSearch && matchesStatus && matchesPriority && matchesSos;
   });
 
   const pendingVerificationProviders = users.filter(
@@ -1074,6 +1077,19 @@ export const AdminDashboard: React.FC = () => {
                 <option value="Medium">Medium (P3)</option>
                 <option value="Low">Low (P4)</option>
               </select>
+
+              <button
+                type="button"
+                onClick={() => setSosOnlyFilter(!sosOnlyFilter)}
+                className={`text-xs px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition-all cursor-pointer ml-1 ${
+                  sosOnlyFilter
+                    ? 'bg-red-600 text-white shadow-xs'
+                    : 'bg-red-50 text-red-700 hover:bg-red-100 border border-red-200'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>🚨 SOS Only ({cases.filter((c) => c.isSos).length})</span>
+              </button>
             </div>
           </div>
 
@@ -1091,18 +1107,33 @@ export const AdminDashboard: React.FC = () => {
               {filteredCases.map((c) => (
                 <div
                   key={c.caseId}
-                  className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs hover:border-slate-300 transition-all flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  className={`bg-white rounded-2xl p-5 border transition-all flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                    c.isSos
+                      ? 'border-red-400 bg-red-50/20 shadow-md ring-1 ring-red-300'
+                      : 'border-slate-200 shadow-xs hover:border-slate-300'
+                  }`}
                 >
                   <div className="space-y-2 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono font-bold text-sm text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-md">
                         {c.caseId}
                       </span>
+                      {c.isSos && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-wider bg-red-600 text-white px-2.5 py-0.5 rounded-full shadow-xs animate-pulse">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-200" />
+                          🚨 SOS Emergency
+                        </span>
+                      )}
                       {getPriorityBadge(c.priority, c.urgencyLevel)}
                       {getStatusBadge(c.status)}
                       {c.category && (
                         <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
                           {c.category}
+                        </span>
+                      )}
+                      {c.sosEmergencyType && (
+                        <span className="text-[11px] font-bold text-red-700 bg-red-100 px-2 py-0.5 rounded">
+                          Type: {c.sosEmergencyType}
                         </span>
                       )}
                       <span className="text-xs text-slate-400 flex items-center gap-1 ml-auto lg:ml-0">
@@ -1119,11 +1150,22 @@ export const AdminDashboard: React.FC = () => {
                       <div>
                         <span className="font-semibold text-slate-900">{c.patientName}</span>
                         <span className="text-slate-400"> ({c.patientAge}y, {c.patientGender}, {c.patientBloodGroup || 'Blood Unknown'})</span>
+                        {c.patientPhone && <span className="text-slate-600 font-medium ml-1">📞 {c.patientPhone}</span>}
                       </div>
                       <div className="text-slate-400">•</div>
-                      <div className="flex items-center gap-1 text-slate-600">
-                        <MapPin className="w-3.5 h-3.5 text-red-500" />
+                      <div className="flex items-center gap-1.5 text-slate-600 flex-wrap">
+                        <MapPin className="w-3.5 h-3.5 text-red-500 shrink-0" />
                         <span>{c.location?.address || 'Hubballi'}</span>
+                        {c.location?.coordinates && (
+                          <a
+                            href={`https://www.google.com/maps?q=${c.location.coordinates.lat},${c.location.coordinates.lng}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-700 hover:text-teal-800 bg-teal-50 px-2 py-0.5 rounded border border-teal-200"
+                          >
+                            <ExternalLink className="w-3 h-3" /> View Map
+                          </a>
+                        )}
                       </div>
                       {c.attendant && (
                         <>

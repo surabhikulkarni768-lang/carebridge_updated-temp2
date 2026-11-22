@@ -52,6 +52,7 @@ import type {
   CaseFeedback,
   CaseFeedbackProviderRef
 } from '../types';
+import { calculateHaversineDistanceKm } from './hospitalDirectoryService';
 
 export interface ResourceRequestDraft {
   resourceType: ResourceRequest['resourceType'];
@@ -3242,7 +3243,8 @@ class DataStore {
         driverPhone: availableVehicle?.driverPhone || '+91 98452 11081',
         pickupLocation: {
           address: req.details.pickupAddress || 'Patient Incident Location',
-          city: 'Hubballi'
+          city: 'Hubballi',
+          coordinates: req.details.pickupCoordinates
         },
         destinationLocation: {
           address: req.details.destinationAddress || 'Assigned Hospital Emergency Wing',
@@ -3281,6 +3283,10 @@ class DataStore {
         const caseReqs = this.state.requests.filter((r) => r.caseId === req.caseId);
         const allAccepted = caseReqs.length > 0 && caseReqs.every((r) => String(r.status).toLowerCase() === 'accepted');
         parentCase.status = allAccepted ? 'RESOURCE_CONFIRMED' : 'ACCEPTED';
+        if (serviceKey === 'ambulance') {
+          parentCase.sosDispatched = true;
+          parentCase.status = 'DISPATCHED';
+        }
         parentCase.updatedAt = new Date().toISOString();
         (parentCase.serviceStatuses as any)[serviceKey] = serviceKey === 'ambulance' ? 'Dispatched' : (serviceKey === 'blood' ? 'Reserved' : (serviceKey === 'oxygen' ? 'Allocated' : 'Confirmed'));
 
@@ -5150,4 +5156,442 @@ export function filterCaseFeedback(
 
     return true;
   });
+}
+
+// ============================================================================
+// EMERGENCY SOS: Quick Emergency Request Coordination
+// ============================================================================
+
+export function generateEmergencyCaseId(prefix = 'EMG'): string {
+  const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const randomSuffix = Math.floor(1000 + Math.random() * 9000).toString();
+  return `${prefix}-${dateStr}-${randomSuffix}`;
+}
+
+export interface SosEmergencyPayload {
+  patientName: string;
+  age: number | string;
+  bloodGroup?: string;
+  emergencyType: 'Accident' | 'Medical Emergency' | 'Other';
+  coordinates: {
+    lat: number;
+    lng: number;
+  };
+  contactPhone?: string;
+  locationAddress?: string;
+  accuracyMeters?: number | null;
+}
+
+export interface SosEmergencyResult {
+  success: boolean;
+  caseId: string;
+  caseRecord?: EmergencyCase;
+  assignedAmbulance?: {
+    uid: string;
+    providerName: string;
+    contactNumber: string;
+    distanceKm: number;
+  } | null;
+  requestStatus: CaseStatus;
+  warning?: string;
+  error?: string;
+}
+
+export async function createSosEmergencyCase(
+  payload: SosEmergencyPayload
+): Promise<SosEmergencyResult> {
+  const patientName = (payload.patientName || '').trim();
+  if (patientName.length < 2) {
+    return {
+      success: false,
+      caseId: '',
+      requestStatus: 'REQUESTED',
+      error: 'Please enter a valid patient full name (at least 2 characters).'
+    };
+  }
+
+  const ageNum = Number(payload.age);
+  if (!Number.isFinite(ageNum) || ageNum <= 0) {
+    return {
+      success: false,
+      caseId: '',
+      requestStatus: 'REQUESTED',
+      error: 'Please enter a valid patient age.'
+    };
+  }
+
+  if (
+    !payload.coordinates ||
+    typeof payload.coordinates.lat !== 'number' ||
+    typeof payload.coordinates.lng !== 'number' ||
+    !Number.isFinite(payload.coordinates.lat) ||
+    !Number.isFinite(payload.coordinates.lng)
+  ) {
+    return {
+      success: false,
+      caseId: '',
+      requestStatus: 'REQUESTED',
+      error: 'Valid GPS coordinates (latitude and longitude) are required for emergency dispatch.'
+    };
+  }
+
+  const caseId = generateEmergencyCaseId('EMG');
+  const now = new Date().toISOString();
+  const address =
+    payload.locationAddress?.trim() ||
+    `Incident GPS Coordinates: ${payload.coordinates.lat.toFixed(5)}, ${payload.coordinates.lng.toFixed(5)}`;
+
+  // 1. Identify available and verified ambulance providers using actual availability
+  let ambulanceProfiles: AmbulanceProfile[] = [];
+  if (isFirebaseConfigured && db) {
+    try {
+      const snap = await getDocs(collection(db, 'ambulanceProfiles'));
+      ambulanceProfiles = snap.docs.map((d) => d.data() as AmbulanceProfile);
+    } catch (e) {
+      console.warn('[CareBridge SOS] Could not query ambulanceProfiles from Firestore, using local store:', e);
+    }
+  }
+
+  if (ambulanceProfiles.length === 0) {
+    ambulanceProfiles = dataStore.getAllAmbulanceProfiles();
+  }
+
+  // Filter for verified, active, and available vehicles
+  const eligibleAmbulances = ambulanceProfiles
+    .map((amb) => {
+      const coords = amb.coordinates || { lat: 15.358, lng: 75.142 };
+      const dist = calculateHaversineDistanceKm(
+        payload.coordinates.lat,
+        payload.coordinates.lng,
+        coords.lat,
+        coords.lng
+      );
+      const availableVehicles = (amb.vehicles || []).filter((v) => v.isAvailable);
+      return {
+        ...amb,
+        distanceKm: Number(dist.toFixed(2)),
+        availableVehicles
+      };
+    })
+    .filter((amb) => amb.isVerified !== false && amb.availableVehicles.length > 0)
+    .sort((a, b) => a.distanceKm - b.distanceKm);
+
+  const matchedAmbulance = eligibleAmbulances.length > 0 ? eligibleAmbulances[0] : null;
+
+  // 2. Build the EmergencyCase object
+  const caseRecord: EmergencyCase = {
+    caseId,
+    patientUid: caseId, // unauthenticated pseudo-UID
+    requesterUid: 'sos-public',
+    requesterRole: 'patient',
+    isSos: true,
+    isUnauthenticatedSos: true,
+    sosEmergencyType: payload.emergencyType,
+    patientName,
+    patientAge: ageNum,
+    patientGender: 'Not Specified',
+    patientBloodGroup: payload.bloodGroup && payload.bloodGroup !== 'Unknown' ? payload.bloodGroup : 'Unknown',
+    patientPhone: payload.contactPhone?.trim() || undefined,
+    category:
+      payload.emergencyType === 'Accident'
+        ? 'Accident'
+        : payload.emergencyType === 'Medical Emergency'
+        ? 'Medical emergency'
+        : 'Other',
+    emergencyCategory:
+      payload.emergencyType === 'Accident'
+        ? 'Accident'
+        : payload.emergencyType === 'Medical Emergency'
+        ? 'Medical emergency'
+        : 'Other',
+    urgencyLevel: 'immediate',
+    priority: 'Critical',
+    emergencyPriority: 'Critical',
+    conditionSummary: `🚨 SOS EMERGENCY (${payload.emergencyType}): Immediate assistance requested for ${patientName} (${ageNum}y)${payload.contactPhone ? ` · Contact: ${payload.contactPhone}` : ''}. GPS: ${payload.coordinates.lat.toFixed(5)}, ${payload.coordinates.lng.toFixed(5)}`,
+    requiredServices: ['Ambulance'],
+    resourcesNeeded: ['ambulance'],
+    quotas: {
+      ambulanceRequired: true,
+      ambulanceType: 'ALS'
+    },
+    location: {
+      address,
+      city: 'Hubballi',
+      coordinates: {
+        lat: payload.coordinates.lat,
+        lng: payload.coordinates.lng
+      }
+    },
+    incidentAddress: address,
+    incidentCoordinates: {
+      lat: payload.coordinates.lat,
+      lng: payload.coordinates.lng
+    },
+    status: matchedAmbulance ? 'ASSIGNED' : 'REQUESTED',
+    assignedAmbulanceUid: matchedAmbulance ? matchedAmbulance.uid : undefined,
+    assignedAmbulanceName: matchedAmbulance ? matchedAmbulance.providerName : undefined,
+    serviceStatuses: {
+      ambulance: matchedAmbulance ? 'Assigned' : 'Unavailable - Admin Alerted'
+    },
+    individualStatuses: [
+      {
+        resource: 'Ambulance',
+        status: matchedAmbulance ? 'Assigned' : 'Unavailable',
+        code: matchedAmbulance ? 'pending' : 'cancelled',
+        detail: matchedAmbulance
+          ? `Assigned to ${matchedAmbulance.providerName} (~${matchedAmbulance.distanceKm.toFixed(2)} km away). Awaiting provider confirmation.`
+          : 'No ambulance currently available nearby. Central Emergency Coordinators have been alerted to expedite manual dispatch.',
+        updatedAt: now
+      }
+    ],
+    createdAt: now,
+    updatedAt: now
+  };
+
+  // 3. Create ResourceRequest if an ambulance provider was matched
+  let assignedRequest: ResourceRequest | null = null;
+  if (matchedAmbulance) {
+    const reqId = `REQ-${caseId}-ambulance`;
+    assignedRequest = {
+      requestId: reqId,
+      caseId,
+      isSos: true,
+      patientUid: caseId,
+      patientName,
+      providerUid: matchedAmbulance.uid,
+      providerName: matchedAmbulance.providerName,
+      resourceType: 'ambulance',
+      details: {
+        vehicleType: matchedAmbulance.availableVehicles[0]?.vehicleType || 'ALS Ambulance',
+        pickupAddress: address,
+        pickupCoordinates: {
+          lat: payload.coordinates.lat,
+          lng: payload.coordinates.lng
+        },
+        destinationAddress: 'Nearest Emergency Care Centre',
+        emergencyType: payload.emergencyType,
+        contactPhone: payload.contactPhone?.trim(),
+        notes: `🚨 Emergency SOS Request: ${payload.emergencyType}. Pickup coordinates: ${payload.coordinates.lat.toFixed(5)}, ${payload.coordinates.lng.toFixed(5)}`
+      },
+      status: 'ASSIGNED',
+      assignedAt: now,
+      assignmentCoordinatorUid: 'system-sos-dispatcher',
+      createdAt: now,
+      updatedAt: now
+    };
+  }
+
+  // 4. Save to Firestore if available
+  if (isFirebaseConfigured && db) {
+    try {
+      await setDoc(doc(db, 'cases', caseId), caseRecord);
+    } catch (err) {
+      console.warn('[CareBridge SOS] Firestore case write error (local store will preserve state):', err);
+    }
+
+    if (assignedRequest) {
+      try {
+        await setDoc(doc(db, 'requests', assignedRequest.requestId), assignedRequest);
+      } catch (err) {
+        console.warn('[CareBridge SOS] Firestore request write error:', err);
+      }
+    }
+
+    // Write notification for assigned ambulance provider
+    if (matchedAmbulance && assignedRequest) {
+      try {
+        const notifRef = doc(collection(db, 'notifications'));
+        await setDoc(notifRef, {
+          id: notifRef.id,
+          isSos: true,
+          recipientUid: matchedAmbulance.uid,
+          type: 'request_assigned',
+          title: '🚨 CRITICAL SOS: Emergency Ambulance Request',
+          message: `Immediate dispatch requested for ${patientName} (${payload.emergencyType}) at ${address}. Distance: ~${matchedAmbulance.distanceKm.toFixed(2)} km.`,
+          relatedCaseId: caseId,
+          relatedRequestId: assignedRequest.requestId,
+          resourceType: 'ambulance',
+          isRead: false,
+          createdAt: serverTimestamp()
+        });
+      } catch (err) {
+        console.warn('[CareBridge SOS] Ambulance notification write notice:', err);
+      }
+    }
+
+    // Write notification for Admin / Central Coordinator
+    try {
+      const adminNotifRef = doc(collection(db, 'notifications'));
+      await setDoc(adminNotifRef, {
+        id: adminNotifRef.id,
+        isSos: true,
+        recipientUid: 'admin-coordinator',
+        type: 'emergency_dispatch',
+        title: matchedAmbulance ? `🚨 NEW SOS EMERGENCY: ${patientName}` : `🚨 URGENT SOS (NO AMBULANCES): ${patientName}`,
+        message: matchedAmbulance
+          ? `Emergency SOS (${payload.emergencyType}) reported at ${address}. Assigned to ${matchedAmbulance.providerName} (~${matchedAmbulance.distanceKm.toFixed(2)} km).`
+          : `CRITICAL ALERT: Emergency SOS reported at ${address} (${payload.emergencyType}), but NO verified ambulances currently have available vehicles! Immediate manual dispatch required.`,
+        relatedCaseId: caseId,
+        isRead: false,
+        createdAt: serverTimestamp()
+      });
+    } catch (err) {
+      console.warn('[CareBridge SOS] Admin notification write notice:', err);
+    }
+  }
+
+  // 5. Update local dataStore
+  dataStore.createCase(caseRecord);
+  if (assignedRequest) {
+    dataStore.createRequest(assignedRequest);
+    dataStore.addNotification({
+      id: 'notif-sos-amb-' + Date.now(),
+      isSos: true,
+      recipientUid: matchedAmbulance!.uid,
+      type: 'request_assigned',
+      title: '🚨 CRITICAL SOS: Emergency Ambulance Request',
+      message: `Immediate dispatch requested for ${patientName} (${payload.emergencyType}) at ${address}.`,
+      relatedCaseId: caseId,
+      relatedRequestId: assignedRequest.requestId,
+      resourceType: 'ambulance',
+      isRead: false,
+      createdAt: now
+    });
+  }
+
+  dataStore.addNotification({
+    id: 'notif-sos-admin-' + Date.now(),
+    isSos: true,
+    recipientUid: 'admin-coordinator',
+    type: 'emergency_dispatch',
+    title: matchedAmbulance ? `🚨 NEW SOS EMERGENCY: ${patientName}` : `🚨 URGENT SOS (NO AMBULANCES): ${patientName}`,
+    message: matchedAmbulance
+      ? `Emergency SOS (${payload.emergencyType}) at ${address}. Assigned to ${matchedAmbulance.providerName}.`
+      : `CRITICAL ALERT: Emergency SOS reported at ${address} (${payload.emergencyType}), NO AMBULANCE AVAILABLE!`,
+    relatedCaseId: caseId,
+    isRead: false,
+    createdAt: now
+  });
+
+  // Also notify all admin accounts in local dataStore
+  const adminUsers = dataStore.getUsers().filter((u) => u.role === 'admin');
+  adminUsers.forEach((adminUser) => {
+    dataStore.addNotification({
+      id: 'notif-sos-admin-' + adminUser.uid + '-' + Date.now().toString().slice(-4),
+      isSos: true,
+      recipientUid: adminUser.uid,
+      type: 'emergency_dispatch',
+      title: matchedAmbulance ? `🚨 NEW SOS EMERGENCY: ${patientName}` : `🚨 URGENT SOS (NO AMBULANCES): ${patientName}`,
+      message: matchedAmbulance
+        ? `Emergency SOS (${payload.emergencyType}) at ${address}. Assigned to ${matchedAmbulance.providerName}.`
+        : `CRITICAL ALERT: Emergency SOS reported at ${address} (${payload.emergencyType}), NO AMBULANCE AVAILABLE!`,
+      relatedCaseId: caseId,
+      isRead: false,
+      createdAt: now
+    });
+  });
+
+  dataStore.saveState();
+
+  const warning = matchedAmbulance
+    ? undefined
+    : 'No ambulance is currently available in the area. Central Emergency Coordinators have been alerted to expedite manual emergency dispatch.';
+
+  return {
+    success: true,
+    caseId,
+    caseRecord,
+    assignedAmbulance: matchedAmbulance
+      ? {
+          uid: matchedAmbulance.uid,
+          providerName: matchedAmbulance.providerName,
+          contactNumber: matchedAmbulance.contactNumber,
+          distanceKm: matchedAmbulance.distanceKm
+        }
+      : null,
+    requestStatus: caseRecord.status,
+    warning
+  };
+}
+
+export function getSosCaseLiveStatus(caseId: string): {
+  caseRecord: EmergencyCase | null;
+  request: ResourceRequest | null;
+  trip: AmbulanceTrip | null;
+} {
+  const caseRecord = dataStore.getCase(caseId) || null;
+  const request = dataStore.getRequests().find((r) => r.caseId === caseId && r.resourceType === 'ambulance') || null;
+  const trip = dataStore.getTripForCase(caseId) || null;
+  return { caseRecord, request, trip };
+}
+
+export function subscribeSosCaseLiveStatus(
+  caseId: string,
+  onUpdate: (data: {
+    caseRecord: EmergencyCase | null;
+    request: ResourceRequest | null;
+    trip: AmbulanceTrip | null;
+  }) => void
+): () => void {
+  const emit = () => {
+    onUpdate(getSosCaseLiveStatus(caseId));
+  };
+
+  emit();
+
+  const unsubStore = dataStore.subscribe(emit);
+
+  let unsubFirestoreCase = () => {};
+  let unsubFirestoreReq = () => {};
+
+  if (isFirebaseConfigured && db) {
+    try {
+      unsubFirestoreCase = onSnapshot(
+        doc(db, 'cases', caseId),
+        (snap) => {
+          if (snap.exists()) {
+            const remoteCase = normalizeEmergencyCase(snap.data(), snap.id);
+            const currentLocal = dataStore.getCase(caseId);
+            if (currentLocal) {
+              Object.assign(currentLocal, remoteCase);
+            } else {
+              dataStore.createCase(remoteCase);
+            }
+            emit();
+          }
+        },
+        (err) => {
+          console.warn('[subscribeSosCaseLiveStatus] Case listener note:', err.message);
+        }
+      );
+
+      const reqId = `REQ-${caseId}-ambulance`;
+      unsubFirestoreReq = onSnapshot(
+        doc(db, 'requests', reqId),
+        (snap) => {
+          if (snap.exists()) {
+            const remoteReq = normalizeResourceRequest(snap.data(), snap.id);
+            const currentReq = dataStore.getRequests().find((r) => r.requestId === reqId);
+            if (currentReq) {
+              Object.assign(currentReq, remoteReq);
+            } else {
+              dataStore.createRequest(remoteReq);
+            }
+            emit();
+          }
+        },
+        (err) => {
+          console.warn('[subscribeSosCaseLiveStatus] Request listener note:', err.message);
+        }
+      );
+    } catch (e) {
+      console.warn('[subscribeSosCaseLiveStatus] Setup error:', e);
+    }
+  }
+
+  return () => {
+    unsubStore();
+    unsubFirestoreCase();
+    unsubFirestoreReq();
+  };
 }

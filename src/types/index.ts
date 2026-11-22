@@ -163,6 +163,10 @@ export interface EmergencyServiceStatus {
 }
 
 export interface EmergencyCase {
+  isSos?: boolean;
+  sosEmergencyType?: 'Accident' | 'Medical Emergency' | 'Other';
+  isUnauthenticatedSos?: boolean;
+  sosDispatched?: boolean;
   caseId: string; // e.g. EMG-20261111-0042 or CB-20261027-0042
   patientUid: string;
   patientId?: string; // Explicit patient ID alias for audit and indexing
@@ -284,6 +288,7 @@ export type RequestStatus =
 export interface ResourceRequest {
   requestId: string; // REQ-YYYYMMDD-XXXX
   caseId: string;
+  isSos?: boolean;
   patientUid: string;
   requesterUid?: string;
   patientName?: string;
@@ -303,7 +308,17 @@ export interface ResourceRequest {
     vehicleType?: string;
     notes?: string;
     pickupAddress?: string;
+    pickupCoordinates?: {
+      lat: number;
+      lng: number;
+    };
     destinationAddress?: string;
+    destinationCoordinates?: {
+      lat: number;
+      lng: number;
+    };
+    emergencyType?: string;
+    contactPhone?: string;
     estimatedResponseTimeMinutes?: number;
   };
   status: RequestStatus;
@@ -363,10 +378,18 @@ export interface AmbulanceTrip {
   pickupLocation: {
     address: string;
     city: string;
+    coordinates?: {
+      lat: number;
+      lng: number;
+    };
   };
   destinationLocation: {
     address: string;
     city: string;
+    coordinates?: {
+      lat: number;
+      lng: number;
+    };
   };
   status: AmbulanceTripStatus;
   statusHistory: TripStatusHistoryItem[];
@@ -464,11 +487,14 @@ export interface AmbulanceProfile {
 
 export interface NotificationItem {
   id: string;
+  isSos?: boolean;
   recipientUid: string;
   type:
     | 'case_created'
     | 'case_assigned'
     | 'case_updated'
+    | 'sos_emergency'
+    | 'emergency_dispatch'
     | 'request_received'
     | 'request_assigned'
     | 'request_accepted'

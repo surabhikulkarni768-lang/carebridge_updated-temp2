@@ -24,6 +24,7 @@ import {
   PlayCircle
 } from 'lucide-react';
 import { HowToUseVideoModal } from './HowToUseVideoModal';
+import { EmergencySosModal } from './EmergencySosModal';
 
 interface LandingPageProps {
   onStartEmergency: () => void;
@@ -39,6 +40,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [showHowToUseModal, setShowHowToUseModal] = useState(false);
+  const [showSosModal, setShowSosModal] = useState(false);
+  const [activeSosCaseId, setActiveSosCaseId] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem('carebridge_active_sos_case_id');
+    } catch {
+      return null;
+    }
+  });
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-teal-100 selection:text-teal-900">
@@ -89,6 +98,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="flex items-center gap-2 sm:gap-2.5">
             <button
               type="button"
+              onClick={() => setShowSosModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 text-xs font-black text-white bg-red-600 hover:bg-red-700 active:bg-red-800 rounded-xl shadow-md shadow-red-600/30 ring-2 ring-red-400 ring-offset-1 transition-all cursor-pointer animate-pulse hover:animate-none"
+              title="Immediate emergency aid without login or registration"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-200 fill-amber-200/20" />
+              <span>Emergency SOS</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowHowToUseModal(true)}
               className="md:hidden inline-flex items-center gap-1 px-2.5 py-2 text-xs font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl transition-colors cursor-pointer"
             >
@@ -111,6 +129,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </nav>
 
+      {/* ACTIVE SOS TRACKING BANNER */}
+      {activeSosCaseId && (
+        <div className="bg-gradient-to-r from-red-600 to-rose-600 text-white text-xs px-4 py-2.5 font-bold shadow-sm">
+          <div className="max-w-7xl mx-auto w-full flex flex-col sm:flex-row items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-300 animate-ping shrink-0" />
+              <span>
+                Active Emergency Request in Progress: <strong className="font-mono text-amber-200">{activeSosCaseId}</strong>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSosModal(true)}
+              className="underline text-amber-200 hover:text-white text-xs cursor-pointer flex items-center gap-1"
+            >
+              <span>Track Dispatch Status</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 3. HERO SECTION */}
       <section id="home" className="relative overflow-hidden bg-gradient-to-b from-teal-950 via-[#0F4C81] to-slate-900 text-white py-16 sm:py-24 px-4 sm:px-6">
         <div className="max-w-6xl mx-auto text-center space-y-6 relative z-10">
@@ -132,6 +172,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {/* Action CTAs */}
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 pt-4">
+            <button
+              onClick={() => setShowSosModal(true)}
+              className="w-full sm:w-auto px-8 py-4 bg-red-600 hover:bg-red-700 text-white text-sm sm:text-base font-black rounded-2xl shadow-xl shadow-red-600/30 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <AlertTriangle className="w-5 h-5 text-amber-200" />
+              Emergency SOS (No Login)
+            </button>
+
             <button
               onClick={onStartEmergency}
               className="w-full sm:w-auto px-8 py-4 bg-orange-500 hover:bg-orange-600 text-white text-sm sm:text-base font-bold rounded-2xl shadow-xl transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2"
@@ -486,6 +534,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
       )}
+
+      {/* 8. EMERGENCY SOS MODAL */}
+      <EmergencySosModal
+        isOpen={showSosModal}
+        onClose={() => setShowSosModal(false)}
+        activeCaseId={activeSosCaseId}
+        onCaseCreated={(id) => setActiveSosCaseId(id)}
+      />
     </div>
   );
 };

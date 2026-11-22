@@ -733,12 +733,33 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    function isValidSosEmergencyCaseCreate(caseId) {
+      return request.resource.data.get('caseId', '') == caseId &&
+        request.resource.data.get('isSos', false) == true &&
+        request.resource.data.get('priority', '') == 'Critical' &&
+        (request.resource.data.get('status', '') in ['REQUESTED', 'ASSIGNED', 'Submitted']) &&
+        request.resource.data.get('patientName', '') is string &&
+        request.resource.data.get('patientName', '').size() >= 2 &&
+        request.resource.data.get('patientAge', 0) > 0 &&
+        request.resource.data.keys().hasAll([
+          'caseId',
+          'patientName',
+          'patientAge',
+          'isSos',
+          'status',
+          'priority',
+          'createdAt'
+        ]);
+    }
+
     match /cases/{caseId} {
-      allow get: if isSignedIn() &&
-        (!exists(/databases/$(database)/documents/cases/$(caseId)) ||
-         canReadCase(resource.data));
+      allow get: if (resource.data.get('isSos', false) == true) ||
+        (isSignedIn() &&
+          (!exists(/databases/$(database)/documents/cases/$(caseId)) ||
+           canReadCase(resource.data)));
       allow list: if isSignedIn() && canReadCase(resource.data);
       allow create: if (isAdmin() && request.resource.data.get('caseId', '') == caseId) ||
+        isValidSosEmergencyCaseCreate(caseId) ||
         (request.resource.data.get('caseId', '') == caseId &&
          request.resource.data.get('status', '') == 'REQUESTED' &&
          canSubmitForPatient(request.resource.data.get('patientUid', '')) &&
@@ -746,44 +767,57 @@ service cloud.firestore {
           (request.resource.data.get('requesterUid', '') == request.auth.uid &&
            (request.resource.data.get('attendantUid', '') == request.auth.uid ||
             request.resource.data.get('attendant', {}).get('uid', '') == request.auth.uid))));
-      allow update: if validCoordinatorCaseStatusUpdate();
+      allow update: if validCoordinatorCaseStatusUpdate() ||
+        (isAdmin() && request.resource.data.get('caseId', '') == caseId);
       allow delete: if isAdmin();
     }
 
+    function isValidSosAmbulanceRequestCreate(requestId) {
+      return request.resource.data.get('requestId', '') == requestId &&
+        request.resource.data.get('resourceType', '') == 'ambulance' &&
+        request.resource.data.get('isSos', false) == true &&
+        (request.resource.data.get('status', '') in ['REQUESTED', 'ASSIGNED', 'pending']) &&
+        request.resource.data.keys().hasAll(['requestId', 'caseId', 'resourceType', 'status', 'createdAt']) &&
+        existsAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId)) &&
+        getAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId)).data.get('isSos', false) == true;
+    }
+
     match /requests/{requestId} {
-      allow get: if isSignedIn() &&
-        (isAdmin() ||
-         resource.data.get('patientUid', '') == request.auth.uid ||
-         isAuthorizedAttendantForPatient(resource.data.get('patientUid', '')) ||
-         (resource.data.get('providerUid', '') == request.auth.uid &&
-          providerIsVerifiedAndActive(request.auth.uid)));
+      allow get: if (resource.data.get('isSos', false) == true) ||
+        (isSignedIn() &&
+          (isAdmin() ||
+           resource.data.get('patientUid', '') == request.auth.uid ||
+           isAuthorizedAttendantForPatient(resource.data.get('patientUid', '')) ||
+           (resource.data.get('providerUid', '') == request.auth.uid &&
+            providerIsVerifiedAndActive(request.auth.uid))));
       allow list: if isSignedIn() &&
         (isAdmin() ||
          resource.data.get('patientUid', '') == request.auth.uid ||
          isAuthorizedAttendantForPatient(resource.data.get('patientUid', '')) ||
          (resource.data.get('providerUid', '') == request.auth.uid &&
           providerIsVerifiedAndActive(request.auth.uid)));
-      allow create: if isSignedIn() &&
-        request.resource.data.keys().hasAll([
-          'patientUid',
-          'requesterUid',
-          'caseId',
-          'resourceType',
-          'providerUid',
-          'status'
-        ]) &&
-        request.resource.data.get('requesterUid', '') == request.auth.uid &&
-        request.resource.data.get('status', '') == 'REQUESTED' &&
-        existsAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId)) &&
-        getAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId)).data.get('patientUid', '') ==
-          request.resource.data.get('patientUid', '') &&
-        getAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId)).data.get('requesterUid', '') ==
-          request.auth.uid &&
-        canSubmitForPatient(request.resource.data.get('patientUid', '')) &&
-        canReceiveResourceRequest(
-          request.resource.data.get('providerUid', ''),
-          request.resource.data.get('resourceType', '')
-        );
+      allow create: if isValidSosAmbulanceRequestCreate(requestId) ||
+        (isSignedIn() &&
+          request.resource.data.keys().hasAll([
+            'patientUid',
+            'requesterUid',
+            'caseId',
+            'resourceType',
+            'providerUid',
+            'status'
+          ]) &&
+          request.resource.data.get('requesterUid', '') == request.auth.uid &&
+          request.resource.data.get('status', '') == 'REQUESTED' &&
+          existsAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId)) &&
+          getAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId)).data.get('patientUid', '') ==
+            request.resource.data.get('patientUid', '') &&
+          getAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId)).data.get('requesterUid', '') ==
+            request.auth.uid &&
+          canSubmitForPatient(request.resource.data.get('patientUid', '')) &&
+          canReceiveResourceRequest(
+            request.resource.data.get('providerUid', ''),
+            request.resource.data.get('resourceType', '')
+          ));
       allow update: if validAssignmentUpdate(requestId) ||
         validProviderResponseUpdate() ||
         validCoordinatorRequestStatusUpdate();
@@ -828,6 +862,14 @@ service cloud.firestore {
       allow read, write: if isSignedIn();
     }
 
+    function isValidSosNotificationCreate() {
+      return request.resource.data.get('isSos', false) == true &&
+        request.resource.data.get('type', '') in ['sos_emergency', 'request_assigned', 'emergency_dispatch'] &&
+        request.resource.data.get('relatedCaseId', '') != '' &&
+        existsAfter(/databases/$(database)/documents/cases/$(request.resource.data.relatedCaseId)) &&
+        getAfter(/databases/$(database)/documents/cases/$(request.resource.data.relatedCaseId)).data.get('isSos', false) == true;
+    }
+
     match /notifications/{notifId} {
       allow get: if isSignedIn() &&
         (!exists(/databases/$(database)/documents/notifications/$(notifId)) ||
@@ -839,7 +881,8 @@ service cloud.firestore {
         request.resource.data.get('recipientUid', '') == request.auth.uid &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
         request.resource.data.get('isRead', false) is bool;
-      allow create: if (request.resource.data.get('type', '') in ['request_accepted', 'request_rejected'] &&
+      allow create: if isValidSosNotificationCreate() ||
+        (request.resource.data.get('type', '') in ['request_accepted', 'request_rejected'] &&
           validProviderResponseNotification(notifId)) ||
         (request.resource.data.get('type', '') == 'request_assigned' &&
           validAssignmentNotification(notifId));

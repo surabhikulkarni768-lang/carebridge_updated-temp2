@@ -340,6 +340,16 @@ export const AmbulanceDashboard: React.FC = () => {
                     <div>
                       <span className="text-[10px] uppercase font-bold text-slate-400">Pickup Location</span>
                       <p className="font-medium text-slate-800 mt-0.5">{trip.pickupLocation.address}</p>
+                      {trip.pickupLocation.coordinates && (
+                        <a
+                          href={`https://www.google.com/maps/dir/?api=1&destination=${trip.pickupLocation.coordinates.lat},${trip.pickupLocation.coordinates.lng}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 mt-1.5 text-[11px] font-bold text-amber-700 hover:text-amber-800 bg-amber-50 px-2.5 py-1 rounded-md border border-amber-200"
+                        >
+                          <Navigation className="w-3 h-3" /> Navigate to Patient Pickup
+                        </a>
+                      )}
                     </div>
                     <div>
                       <span className="text-[10px] uppercase font-bold text-slate-400">Destination</span>
@@ -469,26 +479,62 @@ export const AmbulanceDashboard: React.FC = () => {
                 {requests.filter((r) => String(r.status).toUpperCase() !== 'REQUESTED').map((req) => (
                   <div
                     key={req.requestId}
-                    className="p-4 rounded-xl border border-slate-200 bg-slate-50/40 flex flex-col gap-3"
+                    className={`p-4 rounded-xl border flex flex-col gap-3 transition-all ${
+                      req.isSos
+                        ? 'border-red-400 bg-red-50/30 shadow-md ring-1 ring-red-300'
+                        : 'border-slate-200 bg-slate-50/40'
+                    }`}
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {req.isSos && (
+                            <span className="text-[11px] font-black uppercase tracking-wider bg-red-600 text-white px-2 py-0.5 rounded shadow-xs animate-pulse flex items-center gap-1">
+                              <AlertCircle className="w-3.5 h-3.5 text-amber-200" />
+                              🚨 SOS EMERGENCY
+                            </span>
+                          )}
                           <span className="font-bold text-sm text-slate-900">{req.patientName || 'Emergency Patient'}</span>
                           <span className="text-xs font-mono bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">
                             {req.caseId}
                           </span>
+                          {req.details.emergencyType && (
+                            <span className="text-xs font-bold text-red-700 bg-red-100 px-2 py-0.5 rounded">
+                              {req.details.emergencyType}
+                            </span>
+                          )}
                           <span className="text-xs font-bold text-red-800 bg-red-100 px-2 py-0.5 rounded">
-                            Priority: {req.details.urgency || 'Not specified'}
+                            Priority: {req.details.urgency || 'Critical'}
                           </span>
                           <span className="text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
                             {req.details.vehicleType || 'ALS Ambulance'}
                           </span>
                         </div>
+                        {req.details.contactPhone && (
+                          <p className="text-xs text-slate-700 font-semibold mt-1">
+                            Contact Phone: 📞 {req.details.contactPhone}
+                          </p>
+                        )}
                         <p className="text-xs text-slate-600 mt-1">
                           Pickup: <strong>{req.details.pickupAddress || 'Patient Incident Location'}</strong>
                         </p>
-                        <p className="text-xs text-slate-600">
+                        {req.details.pickupCoordinates && (
+                          <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                            <span className="text-[11px] font-mono text-slate-700 bg-white border border-slate-200 px-2 py-0.5 rounded">
+                              GPS: {req.details.pickupCoordinates.lat.toFixed(5)}, {req.details.pickupCoordinates.lng.toFixed(5)}
+                            </span>
+                            <a
+                              href={`https://www.google.com/maps/dir/?api=1&destination=${req.details.pickupCoordinates.lat},${req.details.pickupCoordinates.lng}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg shadow-xs transition-colors"
+                            >
+                              <Navigation className="w-3.5 h-3.5" />
+                              <span>Navigate to Patient</span>
+                            </a>
+                          </div>
+                        )}
+                        <p className="text-xs text-slate-600 mt-1">
                           Destination: <strong>{req.details.destinationAddress || 'Assigned Hospital'}</strong>
                         </p>
                         <p className="mt-1 text-[11px] text-slate-500">
