@@ -423,18 +423,44 @@ const normalizeTriagePriority = (priority?: string): EmergencyCase['triagePriori
 };
 
 function CareBridgeApp() {
-  const { currentUser, activeRole, loading, logout } = useAuth();
+  const {
+    currentUser,
+    activeRole,
+    loading,
+    logout,
+    needsEmailVerification,
+    pendingVerificationUser,
+    clearPendingVerification
+  } = useAuth();
 
   // Navigation: 'landing' | 'login' | 'signup' | 'forgot' | 'selection' | 'case-details' | 'case-confirmation' | 'dashboard'
-  const [currentScreen, setCurrentScreen] = useState<'landing' | 'login' | 'signup' | 'forgot' | 'selection' | 'case-details' | 'case-confirmation' | 'dashboard'>('landing');
+  const [currentScreen, setCurrentScreen] = useState<'landing' | 'login' | 'signup' | 'forgot' | 'selection' | 'case-details' | 'case-confirmation' | 'dashboard'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('emailVerified') === '1') {
+        return 'login';
+      }
+    }
+    return 'landing';
+  });
 
-  // Returning user session restoration:
+  // Returning user session restoration & patient email verification guard:
   useEffect(() => {
     if (!loading) {
       if (currentUser) {
-        // Authenticated user arriving or restoring session -> show role dashboard
+        // Authenticated (and email-verified for patients) user -> show role dashboard
         if (currentScreen === 'landing' || currentScreen === 'login' || currentScreen === 'signup' || currentScreen === 'forgot') {
           setCurrentScreen('dashboard');
+        }
+      } else if (needsEmailVerification) {
+        // Unverified patient cannot access patient dashboard or authenticated emergency screens
+        if (
+          currentScreen === 'dashboard' ||
+          currentScreen === 'selection' ||
+          currentScreen === 'case-details' ||
+          currentScreen === 'case-confirmation'
+        ) {
+          setCurrentScreen('login');
         }
       } else {
         // Unauthenticated visitor: if attempting to view a dashboard, redirect to landing
@@ -443,7 +469,7 @@ function CareBridgeApp() {
         }
       }
     }
-  }, [currentUser, loading]);
+  }, [currentUser, needsEmailVerification, loading]);
 
   // Task 2 verification: confirm Firebase module initialization in dev/runtime
   useEffect(() => {
@@ -2023,6 +2049,35 @@ function CareBridgeApp() {
         onOpenSignup={() => setCurrentScreen('signup')}
         onSelectNotification={handleSelectHeaderNotification}
       />
+
+      {/* Patient Email Verification Reminder Bar when navigating back to public site */}
+      {needsEmailVerification && pendingVerificationUser && currentScreen === 'landing' && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-950 text-xs px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 z-30 font-sans">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              <strong>Email verification pending</strong> for{' '}
+              <span className="font-mono font-semibold">{pendingVerificationUser.email}</span>. Verify your email address to access the patient dashboard.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCurrentScreen('login')}
+              className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition-colors cursor-pointer"
+            >
+              Verify Email
+            </button>
+            <button
+              type="button"
+              onClick={() => void clearPendingVerification()}
+              className="px-2.5 py-1 rounded-lg border border-amber-300 hover:bg-amber-100 text-amber-900 font-semibold text-xs transition-colors cursor-pointer"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Administrative Inspection Bar (Visible Only When Authenticated As Coordinator/Admin) */}
       {currentUser?.role === 'admin' && (
@@ -4131,7 +4186,7 @@ function CareBridgeApp() {
       {/* ============================================================== */}
       {/* SCREEN E: ROLE DASHBOARDS (Patient, Hospital, Blood, Oxygen, Ambulance, Doctor, Admin) */}
       {/* ============================================================== */}
-      {currentScreen === 'dashboard' && (
+      {currentScreen === 'dashboard' && currentUser && !needsEmailVerification && (
         activeRole === 'hospital' ? (
           <HospitalDashboard />
         ) : activeRole === 'bloodBank' ? (
