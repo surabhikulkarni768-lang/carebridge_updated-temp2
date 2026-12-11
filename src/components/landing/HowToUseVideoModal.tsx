@@ -246,102 +246,105 @@ export const HowToUseVideoModal: React.FC<HowToUseVideoModalProps> = ({
           {source.kind === 'direct' && (
             <div
               ref={playerContainerRef}
-              className="relative w-full aspect-video bg-slate-950 rounded-2xl overflow-hidden shadow-lg border border-slate-800 group"
+              className="w-full flex flex-col bg-slate-950 rounded-2xl overflow-hidden shadow-lg border border-slate-800 group"
             >
-              <video
-                ref={videoRef}
-                className="w-full h-full object-contain bg-black cursor-pointer"
-                playsInline
-                preload="metadata"
-                poster={config.posterUrl || undefined}
-                crossOrigin="anonymous"
-                aria-label={config.title}
-                onClick={() => void togglePlayPause()}
-                onPlay={() => setIsPlaying(true)}
-                onPause={() => setIsPlaying(false)}
-                onEnded={() => setIsPlaying(false)}
-                onTimeUpdate={(e) => {
-                  const t = e.currentTarget.currentTime;
-                  setCurrentTime(t);
-                  if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
-                    setDuration(e.currentTarget.duration);
-                  }
-                  const matchedStep = [...config.steps]
-                    .reverse()
-                    .find((s) => typeof s.timestampSeconds === 'number' && t >= s.timestampSeconds);
-                  if (matchedStep) {
-                    setActiveStepNumber(matchedStep.stepNumber);
-                  }
-                }}
-                onDurationChange={(e) => {
-                  if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
-                    setDuration(e.currentTarget.duration);
-                  }
-                }}
-                onLoadedMetadata={(e) => {
-                  if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
-                    setDuration(e.currentTarget.duration);
-                  }
-                  setVideoError(null);
-                  const tracks = e.currentTarget.textTracks;
-                  if (tracks && tracks.length > 0) {
-                    tracks[0].mode = captionsEnabled ? 'showing' : 'hidden';
-                  }
-                }}
-                onError={() =>
-                  setVideoError(
-                    'Unable to load the configured guide video. Please verify the video URL and format (MP4/WebM) or follow the step-by-step instructions below.'
-                  )
-                }
-              >
-                <source src={source.src} type={source.mimeType} />
-                {config.captionsUrl && (
-                  <track
-                    kind="captions"
-                    src={config.captionsUrl}
-                    srcLang="en"
-                    label="English captions"
-                    default
-                  />
-                )}
-                Your browser does not support HTML5 video playback.
-              </video>
-
-              {/* Center Play Button Overlay when paused */}
-              {!isPlaying && !videoError && (
-                <button
-                  type="button"
+              {/* Video Viewport (kept cleanly above the control bar so captions never cover controls) */}
+              <div className="relative w-full aspect-video bg-black flex-1 flex items-center justify-center overflow-hidden">
+                <video
+                  ref={videoRef}
+                  className="w-full h-full object-contain bg-black cursor-pointer"
+                  playsInline
+                  preload="auto"
+                  poster={config.posterUrl || undefined}
+                  crossOrigin={source.src.startsWith('http') ? 'anonymous' : undefined}
+                  aria-label={config.title}
                   onClick={() => void togglePlayPause()}
-                  aria-label="Play guide video"
-                  className="absolute inset-0 flex items-center justify-center bg-slate-950/30 hover:bg-slate-950/20 transition-colors cursor-pointer"
+                  onPlay={() => setIsPlaying(true)}
+                  onPause={() => setIsPlaying(false)}
+                  onEnded={() => setIsPlaying(false)}
+                  onTimeUpdate={(e) => {
+                    const t = e.currentTarget.currentTime;
+                    setCurrentTime(t);
+                    if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+                      setDuration(e.currentTarget.duration);
+                    }
+                    const matchedStep = [...config.steps]
+                      .reverse()
+                      .find((s) => typeof s.timestampSeconds === 'number' && t >= s.timestampSeconds);
+                    if (matchedStep) {
+                      setActiveStepNumber(matchedStep.stepNumber);
+                    }
+                  }}
+                  onDurationChange={(e) => {
+                    if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+                      setDuration(e.currentTarget.duration);
+                    }
+                  }}
+                  onLoadedMetadata={(e) => {
+                    if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+                      setDuration(e.currentTarget.duration);
+                    }
+                    setVideoError(null);
+                    const tracks = e.currentTarget.textTracks;
+                    if (tracks && tracks.length > 0) {
+                      tracks[0].mode = captionsEnabled ? 'showing' : 'hidden';
+                    }
+                  }}
+                  onError={() =>
+                    setVideoError(
+                      'Unable to load the configured guide video. Please verify the video URL and format (MP4/WebM) or follow the step-by-step instructions below.'
+                    )
+                  }
                 >
-                  <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-teal-600/95 hover:bg-teal-500 text-white shadow-2xl flex items-center justify-center transition-transform hover:scale-105">
-                    <Play className="w-8 h-8 sm:w-9 sm:h-9 fill-white ml-1" />
-                  </span>
-                </button>
-              )}
+                  <source src={source.src} type={source.mimeType} />
+                  {config.captionsUrl && (
+                    <track
+                      kind="captions"
+                      src={config.captionsUrl}
+                      srcLang="en"
+                      label="English captions"
+                      default
+                    />
+                  )}
+                  Your browser does not support HTML5 video playback.
+                </video>
 
-              {/* Error Overlay */}
-              {videoError && (
-                <div
-                  role="alert"
-                  className="absolute inset-0 bg-slate-950/90 text-white p-6 flex flex-col items-center justify-center text-center gap-3"
-                >
-                  <AlertCircle className="w-9 h-9 text-amber-400" />
-                  <p className="text-xs sm:text-sm text-slate-200 max-w-md">{videoError}</p>
+                {/* Center Play Button Overlay when paused */}
+                {!isPlaying && !videoError && (
                   <button
                     type="button"
-                    onClick={handleRetryDirectVideo}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold cursor-pointer"
+                    onClick={() => void togglePlayPause()}
+                    aria-label="Play guide video"
+                    className="absolute inset-0 flex items-center justify-center bg-slate-950/30 hover:bg-slate-950/20 transition-colors cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Retry Video</span>
+                    <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-teal-600/95 hover:bg-teal-500 text-white shadow-2xl flex items-center justify-center transition-transform hover:scale-105">
+                      <Play className="w-8 h-8 sm:w-9 sm:h-9 fill-white ml-1" />
+                    </span>
                   </button>
-                </div>
-              )}
+                )}
 
-              {/* Accessible Responsive Control Bar */}
-              <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-slate-950/95 via-slate-950/75 to-transparent px-3 sm:px-4 pt-6 pb-3 space-y-2">
+                {/* Error Overlay */}
+                {videoError && (
+                  <div
+                    role="alert"
+                    className="absolute inset-0 bg-slate-950/90 text-white p-6 flex flex-col items-center justify-center text-center gap-3"
+                  >
+                    <AlertCircle className="w-9 h-9 text-amber-400" />
+                    <p className="text-xs sm:text-sm text-slate-200 max-w-md">{videoError}</p>
+                    <button
+                      type="button"
+                      onClick={handleRetryDirectVideo}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Retry Video</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Accessible Responsive Control Bar (docked below video so captions never collide with controls) */}
+              <div className="bg-slate-950 border-t border-slate-800/80 px-3 sm:px-4 py-2.5 space-y-2">
                 {/* Seek Bar */}
                 <input
                   type="range"
