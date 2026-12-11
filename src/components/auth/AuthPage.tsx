@@ -81,6 +81,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [phone, setPhone] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [isPasswordFocused, setIsPasswordFocused] = useState(false);
   const [selectedRole, setSelectedRole] = useState<Exclude<UserRole, 'admin'>>('patientAttendant');
   const [hospitalAffiliation, setHospitalAffiliation] = useState('');
   const [agreeTerms, setAgreeTerms] = useState(false);
@@ -345,7 +346,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setMode('login');
   };
 
-  const satisfiedChecksCount = patientPasswordValidation.checks.filter((c) => c.passed).length;
+  const showPatientPasswordHints =
+    isPatientRegistration &&
+    (isPasswordFocused || signupPassword.length > 0 || confirmPassword.length > 0);
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col justify-between font-sans">
@@ -854,30 +857,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     {/* Password Fields */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <label htmlFor="signup-password" className="text-xs font-bold text-slate-700">
-                            Password
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword(!showPassword)}
-                            aria-label={showPassword ? 'Hide password' : 'Show password'}
-                            className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 flex items-center gap-1 cursor-pointer"
-                          >
-                            {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                            <span>{showPassword ? 'Hide' : 'Show'}</span>
-                          </button>
-                        </div>
+                        <label htmlFor="signup-password" className="text-xs font-bold text-slate-700 block mb-1">
+                          Password
+                        </label>
                         <div className="relative">
                           <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                           <input
                             id="signup-password"
                             type={showPassword ? 'text' : 'password'}
                             required
-                            placeholder={
-                              isPatientRegistration ? '8–12 chars (A-Z, a-z, @#$%!)' : 'At least 6 characters'
-                            }
+                            placeholder={isPatientRegistration ? 'Enter password' : 'At least 6 characters'}
                             value={signupPassword}
+                            onFocus={() => setIsPasswordFocused(true)}
+                            onBlur={() => setIsPasswordFocused(false)}
                             onChange={(e) => {
                               setSignupPassword(e.target.value);
                               if (formError) setFormError(null);
@@ -895,7 +887,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                             onClick={() => setShowPassword(!showPassword)}
                             aria-label={showPassword ? 'Hide password' : 'Show password'}
                             title={showPassword ? 'Hide password' : 'Show password'}
-                            className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+                            className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
                           >
                             {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                           </button>
@@ -903,20 +895,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       </div>
 
                       <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <label htmlFor="signup-confirm-password" className="text-xs font-bold text-slate-700">
-                            Confirm Password
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                            aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
-                            className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 flex items-center gap-1 cursor-pointer"
-                          >
-                            {showConfirmPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                            <span>{showConfirmPassword ? 'Hide' : 'Show'}</span>
-                          </button>
-                        </div>
+                        <label htmlFor="signup-confirm-password" className="text-xs font-bold text-slate-700 block mb-1">
+                          Confirm Password
+                        </label>
                         <div className="relative">
                           <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                           <input
@@ -925,6 +906,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                             required
                             placeholder="Re-enter password"
                             value={confirmPassword}
+                            onFocus={() => setIsPasswordFocused(true)}
+                            onBlur={() => setIsPasswordFocused(false)}
                             onChange={(e) => {
                               setConfirmPassword(e.target.value);
                               if (formError) setFormError(null);
@@ -942,7 +925,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                             onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                             aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
                             title={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
-                            className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+                            className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
                           >
                             {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                           </button>
@@ -950,68 +933,52 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       </div>
                     </div>
 
-                    {/* Patient-Only Password Requirements & Live Validation Indicators */}
-                    {isPatientRegistration && (
-                      <div
-                        className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/90 space-y-2.5"
-                        aria-live="polite"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
-                            <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
-                            Patient Password Requirements
-                          </span>
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                              patientPasswordValidation.isValid
-                                ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                                : 'bg-slate-100 text-slate-600 border-slate-200'
-                            }`}
-                          >
-                            {patientPasswordValidation.isValid
-                              ? 'All requirements met'
-                              : `${satisfiedChecksCount}/${patientPasswordValidation.checks.length} met`}
-                          </span>
-                        </div>
+                    {/* Patient-Only Progressive Password Requirements */}
+                    {showPatientPasswordHints && (
+                      <div aria-live="polite" className="text-[11px]">
+                        {patientPasswordValidation.isValid ? (
+                          <div className="flex items-center gap-1.5 text-emerald-700 font-medium px-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>Password meets all requirements</span>
+                          </div>
+                        ) : (
+                          <div className="px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50/80 space-y-2">
+                            <div className="text-[11px] font-semibold text-slate-600">
+                              Password requirements
+                            </div>
+                            <ul className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-1.5">
+                              {patientPasswordValidation.checks.map((check) => {
+                                const hasInteracted =
+                                  check.id === 'confirmMatch'
+                                    ? confirmPassword.length > 0
+                                    : signupPassword.length > 0;
+                                const isFailedAfterInput = hasInteracted && !check.passed;
 
-                        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
-                          {patientPasswordValidation.checks.map((check) => {
-                            const hasInteracted =
-                              check.id === 'confirmMatch'
-                                ? confirmPassword.length > 0
-                                : signupPassword.length > 0;
-                            const isFailedAfterInput = hasInteracted && !check.passed;
-
-                            return (
-                              <li
-                                key={check.id}
-                                className={`flex items-center gap-1.5 leading-snug ${
-                                  check.passed
-                                    ? 'text-emerald-700 font-semibold'
-                                    : isFailedAfterInput
-                                    ? 'text-red-700 font-medium'
-                                    : 'text-slate-500'
-                                }`}
-                              >
-                                {check.passed ? (
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                ) : isFailedAfterInput ? (
-                                  <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                                ) : (
-                                  <Circle className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                                )}
-                                <span>{check.label}</span>
-                              </li>
-                            );
-                          })}
-                        </ul>
-
-                        {!patientPasswordValidation.isValid &&
-                          (signupPassword.length > 0 || confirmPassword.length > 0) && (
-                            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                              Please satisfy all password requirements above to enable patient registration.
-                            </p>
-                          )}
+                                return (
+                                  <li
+                                    key={check.id}
+                                    className={`flex items-center gap-1.5 whitespace-nowrap ${
+                                      check.passed
+                                        ? 'text-emerald-700 font-medium'
+                                        : isFailedAfterInput
+                                        ? 'text-red-600 font-medium'
+                                        : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {check.passed ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                    ) : isFailedAfterInput ? (
+                                      <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                                    ) : (
+                                      <Circle className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                                    )}
+                                    <span>{check.label}</span>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </div>
+                        )}
                       </div>
                     )}
 

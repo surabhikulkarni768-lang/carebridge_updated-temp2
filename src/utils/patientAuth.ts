@@ -84,27 +84,27 @@ export function validatePatientPassword(
   const checks: PatientPasswordCheck[] = [
     {
       id: 'length',
-      label: `8 to 12 characters (${value.length}/${PATIENT_PASSWORD_MAX_LENGTH})`,
+      label: `8–12 characters`,
       passed: hasValidLength,
     },
     {
       id: 'lowercase',
-      label: 'At least one lowercase letter (a–z)',
+      label: 'Lowercase (a–z)',
       passed: hasLowercase,
     },
     {
       id: 'uppercase',
-      label: 'At least one uppercase letter (A–Z)',
+      label: 'Uppercase (A–Z)',
       passed: hasUppercase,
     },
     {
       id: 'special',
-      label: 'At least one special character (e.g. @, #, $, %, !)',
+      label: 'Special char (@#$%!)',
       passed: hasSpecialChar,
     },
     {
       id: 'noSpaces',
-      label: 'No spaces allowed',
+      label: 'No spaces',
       passed: hasNoSpaces,
     },
   ];
@@ -112,7 +112,7 @@ export function validatePatientPassword(
   if (includeConfirmCheck) {
     checks.push({
       id: 'confirmMatch',
-      label: 'Confirm Password matches Password',
+      label: 'Passwords match',
       passed: passwordsMatch,
     });
   }

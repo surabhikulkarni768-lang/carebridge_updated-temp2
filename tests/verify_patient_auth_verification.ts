@@ -154,11 +154,11 @@ runTest('PV-7', 'AuthPage renders patient password indicators, Show/Hide toggle,
   const authPagePath = path.resolve(process.cwd(), 'src/components/auth/AuthPage.tsx');
   const src = fs.readFileSync(authPagePath, 'utf8');
 
-  assert.ok(src.includes('Patient Password Requirements'), 'Patient password requirements box present');
+  assert.ok(src.includes('Password requirements'), 'Patient password requirements box present');
   assert.ok(src.includes("I've Verified My Email"), "I've Verified My Email button present");
   assert.ok(src.includes('Resend Verification Email'), 'Resend Verification Email button present');
   assert.ok(src.includes('Verification Reminder'), 'Login verification reminder present');
-  assert.ok(src.includes("showPassword ? 'Hide' : 'Show'"), 'Show/Hide Password toggle present');
+  assert.ok(src.includes("showPassword ? 'Hide password' : 'Show password'"), 'Show/Hide Password toggle present');
   assert.ok(
     src.includes('isPatientRegistration && !patientPasswordValidation.isValid'),
     'Submit disabled/blocked when patient password requirements are unmet'
