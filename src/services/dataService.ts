@@ -87,11 +87,33 @@ const firestoreDateToIso = (value: unknown): string => {
     if (!Number.isNaN(Date.parse(value))) return value;
     return new Date().toISOString();
   }
-  if (value && typeof value === 'object' && 'toDate' in value && typeof (value as any).toDate === 'function') {
-    try {
-      const date = (value as any).toDate() as Date;
+  if (value instanceof Date) {
+    if (!Number.isNaN(value.getTime())) return value.toISOString();
+    return new Date().toISOString();
+  }
+  if (value && typeof value === 'object') {
+    if ('toDate' in value && typeof (value as any).toDate === 'function') {
+      try {
+        const date = (value as any).toDate() as Date;
+        if (!Number.isNaN(date.getTime())) return date.toISOString();
+      } catch (e) {}
+    }
+    const sec =
+      typeof (value as any).seconds === 'number'
+        ? (value as any).seconds
+        : typeof (value as any)._seconds === 'number'
+        ? (value as any)._seconds
+        : null;
+    if (sec !== null) {
+      const nsec =
+        typeof (value as any).nanoseconds === 'number'
+          ? (value as any).nanoseconds
+          : typeof (value as any)._nanoseconds === 'number'
+          ? (value as any)._nanoseconds
+          : 0;
+      const date = new Date(sec * 1000 + Math.floor(nsec / 1e6));
       if (!Number.isNaN(date.getTime())) return date.toISOString();
-    } catch (e) {}
+    }
   }
   if (typeof value === 'number') {
     const date = new Date(value);
@@ -618,8 +640,12 @@ class DataStore {
 
           return {
             users: mergedUsers,
-            cases: Array.isArray(parsed.cases) ? parsed.cases : [...INITIAL_CASES],
-            requests: Array.isArray(parsed.requests) ? parsed.requests : [...INITIAL_REQUESTS],
+            cases: Array.isArray(parsed.cases)
+              ? parsed.cases.map((c: any) => normalizeEmergencyCase(c || {}, c?.caseId || ''))
+              : [...INITIAL_CASES],
+            requests: Array.isArray(parsed.requests)
+              ? parsed.requests.map((r: any) => normalizeResourceRequest(r || {}, r?.requestId || ''))
+              : [...INITIAL_REQUESTS],
             trips: Array.isArray(parsed.trips) ? parsed.trips : [...INITIAL_TRIPS],
             notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [...INITIAL_NOTIFICATIONS],
             hospitalProfiles: parsed.hospitalProfiles && typeof parsed.hospitalProfiles === 'object' && Object.keys(parsed.hospitalProfiles).length > 0
@@ -1557,7 +1583,10 @@ class DataStore {
               normalizeEmergencyCase(caseSnapshot.data(), caseSnapshot.id)
             );
             const caseMap = new Map<string, EmergencyCase>();
-            this.state.cases.forEach((c) => caseMap.set(c.caseId, c));
+            this.state.cases.forEach((c) => {
+              const normalized = normalizeEmergencyCase(c as unknown as Record<string, unknown>, c.caseId);
+              caseMap.set(normalized.caseId, normalized);
+            });
             cases.forEach((c) => caseMap.set(c.caseId, c));
             const mergedCases = Array.from(caseMap.values());
             mergedCases.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
@@ -5127,7 +5156,7 @@ export function filterCaseFeedback(
     }
 
     if (dateFrom || dateTo) {
-      const createdDateStr = (item.createdAt || '').slice(0, 10);
+      const createdDateStr = firestoreDateToIso(item.createdAt).slice(0, 10);
       if (dateFrom && (!createdDateStr || createdDateStr < dateFrom)) {
         return false;
       }

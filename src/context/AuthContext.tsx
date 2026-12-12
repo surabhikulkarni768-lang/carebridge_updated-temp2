@@ -784,7 +784,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         isVerified: !isHealthcareProvider,
         isActive: true,
         profileComplete: true,
-        hospitalAffiliation: params.hospitalAffiliation?.trim(),
+        hospitalAffiliation: params.hospitalAffiliation?.trim() || '',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };

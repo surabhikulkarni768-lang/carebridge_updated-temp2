@@ -73,8 +73,47 @@ const resourceGroups: { id: Exclude<CoordinatorResourceFilter, 'all'>; label: st
   { id: 'doctor', label: 'Doctor', resourceTypes: ['doctor'] }
 ];
 
-const formatDate = (date: string) => {
-  const parsed = new Date(date);
+const toDateIsoString = (value: unknown): string => {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? '' : value.toISOString();
+  }
+  if (typeof value === 'number') {
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString();
+  }
+  if (typeof value === 'object') {
+    if ('toDate' in value && typeof (value as any).toDate === 'function') {
+      try {
+        const parsed = (value as any).toDate() as Date;
+        if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+      } catch {}
+    }
+    const sec =
+      typeof (value as any).seconds === 'number'
+        ? (value as any).seconds
+        : typeof (value as any)._seconds === 'number'
+        ? (value as any)._seconds
+        : null;
+    if (sec !== null) {
+      const nsec =
+        typeof (value as any).nanoseconds === 'number'
+          ? (value as any).nanoseconds
+          : typeof (value as any)._nanoseconds === 'number'
+          ? (value as any)._nanoseconds
+          : 0;
+      const parsed = new Date(sec * 1000 + Math.floor(nsec / 1e6));
+      if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+    }
+  }
+  return '';
+};
+
+const formatDate = (date: unknown) => {
+  const iso = toDateIsoString(date);
+  if (!iso) return 'Date unavailable';
+  const parsed = new Date(iso);
   return Number.isNaN(parsed.getTime()) ? 'Date unavailable' : parsed.toLocaleString();
 };
 
@@ -620,9 +659,9 @@ export const AdminDashboard: React.FC = () => {
 
   const filteredUsers = users.filter((u) => {
     const matchesSearch =
-      u.displayName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      u.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      u.city.toLowerCase().includes(searchQuery.toLowerCase());
+      (u.displayName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (u.email || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (u.city || '').toLowerCase().includes(searchQuery.toLowerCase());
     const matchesRole = userRoleFilter === 'all' || u.role === userRoleFilter;
     return matchesSearch && matchesRole;
   });
@@ -639,7 +678,7 @@ export const AdminDashboard: React.FC = () => {
     const matchesPriority = coordinatorPriorityFilter === 'all' ||
       (emergencyCase.priority || emergencyCase.urgencyLevel) === coordinatorPriorityFilter;
     const matchesStatus = coordinatorStatusFilter === 'all' || emergencyCase.status === coordinatorStatusFilter;
-    const createdDate = (emergencyCase.createdAt || '').slice(0, 10);
+    const createdDate = toDateIsoString(emergencyCase.createdAt).slice(0, 10);
     const matchesFrom = !dateFromFilter || createdDate >= dateFromFilter;
     const matchesTo = !dateToFilter || createdDate <= dateToFilter;
     const matchesResource = resourceFilter === 'all' || coordinatorRequests.some((request) =>
@@ -1139,8 +1178,9 @@ export const AdminDashboard: React.FC = () => {
                       <span className="text-xs text-slate-400 flex items-center gap-1 ml-auto lg:ml-0">
                         <Clock className="w-3.5 h-3.5" />
                         {(() => {
-                          const d = new Date(c.createdAt);
-                          if (Number.isNaN(d.getTime())) return c.createdAt || c.dateStr || 'Just now';
+                          const iso = toDateIsoString(c.createdAt);
+                          const d = iso ? new Date(iso) : new Date(NaN);
+                          if (Number.isNaN(d.getTime())) return iso || c.dateStr || 'Just now';
                           return `${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • ${d.toLocaleDateString()}`;
                         })()}
                       </span>
