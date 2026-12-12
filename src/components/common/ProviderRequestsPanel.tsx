@@ -79,8 +79,8 @@ export const ProviderRequestsPanel: React.FC<ProviderRequestsPanelProps> = ({
   const respond = async (request: ResourceRequest, decision: 'accepted' | 'rejected') => {
     setActionError(null);
     setSuccessMessage(null);
-    if (decision === 'rejected' && rejectionReason.trim().length < 3) {
-      setActionError('Enter a rejection reason of at least three characters.');
+    if (decision === 'rejected' && rejectionReason.trim().length < 5) {
+      setActionError('Enter a rejection reason of at least five characters.');
       return;
     }
     setRespondingRequestId(request.requestId);

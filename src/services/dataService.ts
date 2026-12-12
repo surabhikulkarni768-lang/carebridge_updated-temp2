@@ -122,6 +122,30 @@ const firestoreDateToIso = (value: unknown): string => {
   return new Date().toISOString();
 };
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+const stripUndefinedDeep = <T,>(value: T): T => {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (isPlainObject(value)) {
+    const cleaned: Record<string, unknown> = {};
+    Object.entries(value).forEach(([k, v]) => {
+      if (v !== undefined) {
+        cleaned[k] = stripUndefinedDeep(v);
+      }
+    });
+    return cleaned as T;
+  }
+  return value;
+};
+
 const normalizeLifecycleHistory = (
   value: unknown
 ): Record<string, EmergencyLifecycleEvent> | undefined => {
@@ -825,7 +849,38 @@ class DataStore {
         },
         { merge: true }
       );
+      const profileCollectionByRole: Partial<Record<UserRole, string>> = {
+        hospital: 'hospitalProfiles',
+        bloodBank: 'bloodBankProfiles',
+        oxygenProvider: 'oxygenProfiles',
+        ambulanceProvider: 'ambulanceProfiles'
+      };
+      const profileCollection = profileCollectionByRole[provider.role];
+      if (profileCollection) {
+        batch.set(
+          doc(db, profileCollection, uid),
+          { uid, isVerified, lastUpdated: now },
+          { merge: true }
+        );
+      }
       await batch.commit();
+      try {
+        const notifRef = doc(collection(db, 'notifications'));
+        await setDoc(notifRef, {
+          id: notifRef.id,
+          recipientUid: uid,
+          type: 'provider_verified',
+          title: isVerified ? 'Provider Profile Verified' : 'Provider Verification Revoked',
+          message: isVerified
+            ? 'Your healthcare provider organization has been verified by the CareBridge Coordinator.'
+            : 'Your provider credentials require re-verification. Contact the administrator.',
+          actorUid: auth.currentUser.uid,
+          isRead: false,
+          createdAt: serverTimestamp()
+        });
+      } catch (notifErr) {
+        console.warn('[CareBridge] Failed to write verification notification to Firestore:', notifErr);
+      }
     }
 
     const user = this.state.users.find((u) => u.uid === uid);
@@ -855,7 +910,7 @@ class DataStore {
   // --- Provider Specific Profiles & Real-Time Updates ---
   public getAdminUids(): string[] {
     const fromUsers = this.state.users.filter((u) => u.role === 'admin').map((u) => u.uid);
-    const uids = new Set(['admin-demo-01', ...fromUsers]);
+    const uids = new Set(['admin-coordinator', 'admin-demo-01', ...fromUsers]);
     if (auth?.currentUser) {
       const cur = this.getUser(auth.currentUser.uid);
       if (cur?.role === 'admin') uids.add(auth.currentUser.uid);
@@ -935,27 +990,26 @@ class DataStore {
 
     if (isFirebaseConfigured && db) {
       try {
-        await setDoc(doc(db, 'providerUpdateRequests', updateReq.id), updateReq);
-        for (const adminUid of adminUids) {
-          try {
-            const notifRef = doc(collection(db, 'notifications'));
-            await setDoc(notifRef, {
-              id: notifRef.id,
-              recipientUid: adminUid,
-              type: 'system_alert',
-              title: `Hospital Capacity Change Request: ${current.hospitalName}`,
-              message: `${current.hospitalName} requested capacity change: ${summary}. Awaiting approval.`,
-              details: summary,
-              actorUid: uid,
-              isRead: false,
-              createdAt: serverTimestamp()
-            });
-          } catch (notifErr) {
-            console.warn('[CareBridge] Failed to write admin notification to Firestore:', notifErr);
-          }
+        await setDoc(doc(db, 'providerUpdateRequests', updateReq.id), stripUndefinedDeep(updateReq));
+        try {
+          const notifRef = doc(collection(db, 'notifications'));
+          await setDoc(notifRef, {
+            id: notifRef.id,
+            recipientUid: 'admin-coordinator',
+            type: 'system_alert',
+            title: `Hospital Capacity Change Request: ${current.hospitalName}`,
+            message: `${current.hospitalName} requested capacity change: ${summary}. Awaiting approval.`,
+            details: summary,
+            actorUid: uid,
+            isRead: false,
+            createdAt: serverTimestamp()
+          });
+        } catch (notifErr) {
+          console.warn('[CareBridge] Failed to write admin notification to Firestore:', notifErr);
         }
       } catch (e) {
         console.warn('[CareBridge] Failed to sync update request to Firestore:', e);
+        throw e;
       }
     }
   }
@@ -1016,27 +1070,26 @@ class DataStore {
 
     if (isFirebaseConfigured && db) {
       try {
-        await setDoc(doc(db, 'providerUpdateRequests', updateReq.id), updateReq);
-        for (const adminUid of adminUids) {
-          try {
-            const notifRef = doc(collection(db, 'notifications'));
-            await setDoc(notifRef, {
-              id: notifRef.id,
-              recipientUid: adminUid,
-              type: 'system_alert',
-              title: `Blood Bank Stock Change Request: ${current.bankName}`,
-              message: `${current.bankName} requested stock update: ${summary}`,
-              details: summary,
-              actorUid: uid,
-              isRead: false,
-              createdAt: serverTimestamp()
-            });
-          } catch (notifErr) {
-            console.warn('[CareBridge] Failed to write admin notification to Firestore:', notifErr);
-          }
+        await setDoc(doc(db, 'providerUpdateRequests', updateReq.id), stripUndefinedDeep(updateReq));
+        try {
+          const notifRef = doc(collection(db, 'notifications'));
+          await setDoc(notifRef, {
+            id: notifRef.id,
+            recipientUid: 'admin-coordinator',
+            type: 'system_alert',
+            title: `Blood Bank Stock Change Request: ${current.bankName}`,
+            message: `${current.bankName} requested stock update: ${summary}`,
+            details: summary,
+            actorUid: uid,
+            isRead: false,
+            createdAt: serverTimestamp()
+          });
+        } catch (notifErr) {
+          console.warn('[CareBridge] Failed to write admin notification to Firestore:', notifErr);
         }
       } catch (e) {
         console.warn('[CareBridge] Failed to sync update request to Firestore:', e);
+        throw e;
       }
     }
   }
@@ -1097,27 +1150,26 @@ class DataStore {
 
     if (isFirebaseConfigured && db) {
       try {
-        await setDoc(doc(db, 'providerUpdateRequests', updateReq.id), updateReq);
-        for (const adminUid of adminUids) {
-          try {
-            const notifRef = doc(collection(db, 'notifications'));
-            await setDoc(notifRef, {
-              id: notifRef.id,
-              recipientUid: adminUid,
-              type: 'system_alert',
-              title: `Oxygen Capacity Change Request: ${current.providerName}`,
-              message: `${current.providerName} requested reserve update: ${summary}`,
-              details: summary,
-              actorUid: uid,
-              isRead: false,
-              createdAt: serverTimestamp()
-            });
-          } catch (notifErr) {
-            console.warn('[CareBridge] Failed to write admin notification to Firestore:', notifErr);
-          }
+        await setDoc(doc(db, 'providerUpdateRequests', updateReq.id), stripUndefinedDeep(updateReq));
+        try {
+          const notifRef = doc(collection(db, 'notifications'));
+          await setDoc(notifRef, {
+            id: notifRef.id,
+            recipientUid: 'admin-coordinator',
+            type: 'system_alert',
+            title: `Oxygen Capacity Change Request: ${current.providerName}`,
+            message: `${current.providerName} requested reserve update: ${summary}`,
+            details: summary,
+            actorUid: uid,
+            isRead: false,
+            createdAt: serverTimestamp()
+          });
+        } catch (notifErr) {
+          console.warn('[CareBridge] Failed to write admin notification to Firestore:', notifErr);
         }
       } catch (e) {
         console.warn('[CareBridge] Failed to sync oxygen update request to Firestore:', e);
+        throw e;
       }
     }
   }
@@ -1180,27 +1232,26 @@ class DataStore {
 
     if (isFirebaseConfigured && db) {
       try {
-        await setDoc(doc(db, 'providerUpdateRequests', updateReq.id), updateReq);
-        for (const adminUid of adminUids) {
-          try {
-            const notifRef = doc(collection(db, 'notifications'));
-            await setDoc(notifRef, {
-              id: notifRef.id,
-              recipientUid: adminUid,
-              type: 'system_alert',
-              title: `Ambulance Fleet Change Request: ${current.providerName}`,
-              message: `${current.providerName} requested fleet update: ${summary}`,
-              details: summary,
-              actorUid: uid,
-              isRead: false,
-              createdAt: serverTimestamp()
-            });
-          } catch (notifErr) {
-            console.warn('[CareBridge] Failed to write admin notification to Firestore:', notifErr);
-          }
+        await setDoc(doc(db, 'providerUpdateRequests', updateReq.id), stripUndefinedDeep(updateReq));
+        try {
+          const notifRef = doc(collection(db, 'notifications'));
+          await setDoc(notifRef, {
+            id: notifRef.id,
+            recipientUid: 'admin-coordinator',
+            type: 'system_alert',
+            title: `Ambulance Fleet Change Request: ${current.providerName}`,
+            message: `${current.providerName} requested fleet update: ${summary}`,
+            details: summary,
+            actorUid: uid,
+            isRead: false,
+            createdAt: serverTimestamp()
+          });
+        } catch (notifErr) {
+          console.warn('[CareBridge] Failed to write admin notification to Firestore:', notifErr);
         }
       } catch (e) {
         console.warn('[CareBridge] Failed to sync ambulance update request to Firestore:', e);
+        throw e;
       }
     }
   }
@@ -1228,7 +1279,7 @@ class DataStore {
       this.state.hospitalProfiles[updateReq.providerUid] = updated;
       if (isFirebaseConfigured && db) {
         try {
-          await setDoc(doc(db, 'hospitalProfiles', updateReq.providerUid), updated, { merge: true });
+          await setDoc(doc(db, 'hospitalProfiles', updateReq.providerUid), stripUndefinedDeep(updated), { merge: true });
           await setDoc(doc(db, 'providerDirectory', updateReq.providerUid), {
             uid: updateReq.providerUid,
             role: 'hospital',
@@ -1252,7 +1303,7 @@ class DataStore {
       this.state.bloodBankProfiles[updateReq.providerUid] = updated;
       if (isFirebaseConfigured && db) {
         try {
-          await setDoc(doc(db, 'bloodBankProfiles', updateReq.providerUid), updated, { merge: true });
+          await setDoc(doc(db, 'bloodBankProfiles', updateReq.providerUid), stripUndefinedDeep(updated), { merge: true });
           await setDoc(doc(db, 'providerDirectory', updateReq.providerUid), {
             uid: updateReq.providerUid,
             role: 'bloodBank',
@@ -1276,7 +1327,7 @@ class DataStore {
       this.state.oxygenProfiles[updateReq.providerUid] = updated;
       if (isFirebaseConfigured && db) {
         try {
-          await setDoc(doc(db, 'oxygenProfiles', updateReq.providerUid), updated, { merge: true });
+          await setDoc(doc(db, 'oxygenProfiles', updateReq.providerUid), stripUndefinedDeep(updated), { merge: true });
           await setDoc(doc(db, 'providerDirectory', updateReq.providerUid), {
             uid: updateReq.providerUid,
             role: 'oxygenProvider',
@@ -1292,15 +1343,18 @@ class DataStore {
       }
     } else if (updateReq.providerRole === 'ambulanceProvider') {
       const current = this.getAmbulanceProfile(updateReq.providerUid) || INITIAL_AMBULANCE;
+      const nextVehicles = Array.isArray(approvedValues?.vehicles) ? approvedValues.vehicles : current.vehicles;
       const updated: AmbulanceProfile = {
         ...current,
         ...approvedValues,
+        vehicles: nextVehicles,
+        isVerified: true,
         lastUpdated: now
       };
       this.state.ambulanceProfiles[updateReq.providerUid] = updated;
       if (isFirebaseConfigured && db) {
         try {
-          await setDoc(doc(db, 'ambulanceProfiles', updateReq.providerUid), updated, { merge: true });
+          await setDoc(doc(db, 'ambulanceProfiles', updateReq.providerUid), stripUndefinedDeep(updated), { merge: true });
           await setDoc(doc(db, 'providerDirectory', updateReq.providerUid), {
             uid: updateReq.providerUid,
             role: 'ambulanceProvider',
@@ -1323,7 +1377,7 @@ class DataStore {
 
     if (isFirebaseConfigured && db) {
       try {
-        await setDoc(doc(db, 'providerUpdateRequests', requestId), updateReq, { merge: true });
+        await setDoc(doc(db, 'providerUpdateRequests', requestId), stripUndefinedDeep(updateReq), { merge: true });
         const notifRef = doc(collection(db, 'notifications'));
         await setDoc(notifRef, {
           id: notifRef.id,
@@ -1369,7 +1423,7 @@ class DataStore {
 
     if (isFirebaseConfigured && db) {
       try {
-        await setDoc(doc(db, 'providerUpdateRequests', requestId), updateReq, { merge: true });
+        await setDoc(doc(db, 'providerUpdateRequests', requestId), stripUndefinedDeep(updateReq), { merge: true });
         const notifRef = doc(collection(db, 'notifications'));
         await setDoc(notifRef, {
           id: notifRef.id,
@@ -2047,47 +2101,140 @@ class DataStore {
       // 1. Update dataStore locally
       this.createRequest(assignedRequest);
 
-      // 2. Real-Time Write to Firestore
+      // 2. Real-Time Atomic Write to Firestore
       if (isFirebaseConfigured && db) {
         try {
           const reqRef = doc(db, 'requests', targetReqId);
-          await setDoc(reqRef, {
-            ...assignedRequest,
-            createdAt: assignedRequest.createdAt || serverTimestamp(),
-            updatedAt: serverTimestamp()
-          }, { merge: true });
-
-          // Also attempt formal assignment audit subcollection
+          // Ensure verified provider exists in providerDirectory for strict assignment rules
           try {
-            const auditRef = doc(collection(db, 'requests', targetReqId, 'assignmentHistory'));
-            await setDoc(auditRef, {
-              auditId: auditRef.id,
-              requestId: targetReqId,
-              caseId,
-              resourceType: actualResourceType,
-              previousProviderUid: req?.providerUid || '',
-              previousProviderName: req?.providerName || '',
-              newProviderUid: item.providerUid,
-              newProviderName: providerName,
-              coordinatorUid,
-              coordinatorName,
-              timestamp: serverTimestamp(),
-              reason
-            });
-          } catch (auditErr) {
-            console.warn('[assignCaseProviders] Audit history write notice:', auditErr);
+            const pUserSnap = await getDoc(doc(db, 'users', item.providerUid));
+            if (pUserSnap.exists()) {
+              const pUser = pUserSnap.data();
+              if (pUser.isVerified === true && pUser.isActive === true) {
+                await setDoc(doc(db, 'providerDirectory', item.providerUid), stripUndefinedDeep({
+                  uid: item.providerUid,
+                  role: pUser.role,
+                  displayName: pUser.displayName || providerName,
+                  city: pUser.city || 'Hubballi',
+                  hospitalAffiliation: pUser.hospitalAffiliation || '',
+                  isVerified: true,
+                  isActive: true,
+                  updatedAt: now
+                }), { merge: true });
+              }
+            }
+          } catch (dirSyncErr) {
+            console.warn('[assignCaseProviders] providerDirectory sync notice:', dirSyncErr);
           }
 
-          // Write notification to Firestore for the assigned provider
-          try {
+          const existingReqSnap = await getDoc(reqRef);
+          if (existingReqSnap.exists()) {
+            const existingData = existingReqSnap.data();
+            const existingStatus = String(existingData.status || '');
+            const alreadyAssignedSameProvider =
+              existingData.providerUid === item.providerUid &&
+              !['REQUESTED', 'requested', 'pending'].includes(existingStatus);
+
+            if (!alreadyAssignedSameProvider) {
+              const auditRef = doc(collection(db, 'requests', targetReqId, 'assignmentHistory'));
+              const statusEventId = doc(collection(db, 'requests', targetReqId, 'statusHistory')).id;
+              const notificationRef = doc(db, 'notifications', notificationDocumentId(auditRef.id, item.providerUid));
+              const assignTs = serverTimestamp();
+              const effectiveReason = reason.length >= 5 ? reason : 'Central Coordinator assignment';
+
+              await runTransaction(db, async (transaction) => {
+                const liveReqSnap = await transaction.get(reqRef);
+                if (!liveReqSnap.exists()) return;
+                const liveData = liveReqSnap.data();
+                const prevStatus = String(liveData.status || 'REQUESTED');
+                const statusHistory = liveData.statusHistory && typeof liveData.statusHistory === 'object'
+                  ? liveData.statusHistory
+                  : {};
+
+                transaction.set(auditRef, {
+                  auditId: auditRef.id,
+                  requestId: targetReqId,
+                  caseId,
+                  resourceType: liveData.resourceType || actualResourceType,
+                  previousProviderUid: liveData.providerUid || '',
+                  previousProviderName: liveData.providerName || '',
+                  newProviderUid: item.providerUid,
+                  newProviderName: providerName,
+                  coordinatorUid,
+                  coordinatorName,
+                  timestamp: assignTs,
+                  reason: effectiveReason
+                });
+
+                transaction.update(reqRef, {
+                  providerUid: item.providerUid,
+                  providerName,
+                  status: 'ASSIGNED',
+                  assignedAt: assignTs,
+                  assignmentCoordinatorUid: coordinatorUid,
+                  lastAssignmentAuditId: auditRef.id,
+                  updatedAt: assignTs,
+                  respondedByUid: deleteField(),
+                  respondedAt: deleteField(),
+                  responseDetails: deleteField(),
+                  rejectionReason: deleteField(),
+                  cancellationReason: deleteField(),
+                  ...(prevStatus !== 'ASSIGNED' ? {
+                    lastStatusEventId: statusEventId,
+                    statusHistory: {
+                      ...statusHistory,
+                      [statusEventId]: {
+                        eventId: statusEventId,
+                        eventType: 'request_status',
+                        previousStatus: prevStatus,
+                        newStatus: 'ASSIGNED',
+                        updatedByUid: coordinatorUid,
+                        userRole: 'admin',
+                        timestamp: assignTs,
+                        requestId: targetReqId,
+                        resourceType: liveData.resourceType || actualResourceType
+                      }
+                    }
+                  } : {})
+                });
+
+                transaction.set(notificationRef, {
+                  id: notificationRef.id,
+                  recipientUid: item.providerUid,
+                  type: 'request_assigned',
+                  eventType: 'request_assignment',
+                  eventId: auditRef.id,
+                  title: `Emergency ${actualResourceType.toUpperCase()} Request Assigned`,
+                  message: `Emergency case ${caseId} (${caseItem?.patientName || 'Emergency Patient'}) has been assigned to your facility for immediate response.`,
+                  details: effectiveReason,
+                  emergencyId: caseId,
+                  relatedCaseId: caseId,
+                  relatedRequestId: targetReqId,
+                  resourceType: liveData.resourceType || actualResourceType,
+                  resourceDetails: liveData.details || assignedRequest.details || {},
+                  actorUid: coordinatorUid,
+                  isRead: false,
+                  createdAt: assignTs
+                });
+              });
+            }
+          } else {
+            await setDoc(reqRef, stripUndefinedDeep({
+              ...assignedRequest,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+              assignedAt: serverTimestamp()
+            }));
+
             const notifRef = doc(collection(db, 'notifications'));
             await setDoc(notifRef, {
               id: notifRef.id,
               recipientUid: item.providerUid,
-              type: 'request_assigned',
+              type: 'case_assigned',
               title: `Emergency ${actualResourceType.toUpperCase()} Request Assigned`,
               message: `Emergency case ${caseId} (${caseItem?.patientName || 'Emergency Patient'}) has been assigned to your facility for immediate response.`,
               details: reason,
+              emergencyId: caseId,
               relatedCaseId: caseId,
               relatedRequestId: targetReqId,
               resourceType: actualResourceType,
@@ -2095,8 +2242,6 @@ class DataStore {
               isRead: false,
               createdAt: serverTimestamp()
             });
-          } catch (notifErr) {
-            console.warn('[assignCaseProviders] Provider Firestore notification write warning:', notifErr);
           }
         } catch (reqErr) {
           console.warn(`[assignCaseProviders] Firestore request write warning for ${targetReqId}:`, reqErr);
@@ -2204,6 +2349,16 @@ class DataStore {
           updatePayload.assignedOxygenUid = caseItem.assignedOxygenUid;
           updatePayload.assignedOxygenName = caseItem.assignedOxygenName;
         }
+        if ((caseItem as any)?.assignedDoctorUid) {
+          updatePayload.assignedDoctorUid = (caseItem as any).assignedDoctorUid;
+          updatePayload.assignedDoctorName = (caseItem as any).assignedDoctorName;
+        }
+        if (caseItem?.serviceStatuses) {
+          updatePayload.serviceStatuses = stripUndefinedDeep(caseItem.serviceStatuses);
+        }
+        if (caseItem?.individualStatuses) {
+          updatePayload.individualStatuses = stripUndefinedDeep(caseItem.individualStatuses);
+        }
         await updateDoc(caseRef, updatePayload);
       } catch (err) {
         console.warn('[assignCaseProviders] Firestore case update warning:', err);
@@ -2303,14 +2458,14 @@ class DataStore {
           .find((p) => p.role === requiredRole && p.isActive && p.isVerified);
 
         const requestDocRef = doc(db, 'requests', requestId);
-        await setDoc(requestDocRef, {
+        await setDoc(requestDocRef, stripUndefinedDeep({
           ...newRequest,
           providerUid: candidate?.uid || 'pending_coordinator_assignment',
           providerName: candidate?.displayName || 'Pending Admin Assignment',
           status: 'REQUESTED',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
-        });
+        }));
       } catch (err) {
         console.warn('[requestAdditionalResource] Firestore request write warning:', err);
       }
@@ -2995,7 +3150,7 @@ class DataStore {
     if (isFirebaseConfigured && db) {
       try {
         const caseRef = doc(db, 'cases', emergencyCase.caseId);
-        const caseDoc: Record<string, any> = {
+        const caseDoc: Record<string, any> = stripUndefinedDeep({
           ...emergencyCase,
           status: 'REQUESTED',
           requesterUid,
@@ -3003,49 +3158,37 @@ class DataStore {
           matchedHospitalName: hospitalProvider.displayName,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
-        };
-        // Remove undefined keys
-        Object.keys(caseDoc).forEach((key) => {
-          if (caseDoc[key] === undefined) delete caseDoc[key];
         });
-        if (caseDoc.attendant && typeof caseDoc.attendant === 'object') {
-          Object.keys(caseDoc.attendant).forEach((key) => {
-            if (caseDoc.attendant[key] === undefined) delete caseDoc.attendant[key];
-          });
-        }
         await setDoc(caseRef, caseDoc, { merge: true });
 
         // Save requests
         for (const { ref, request } of requests) {
           if (ref) {
-            await setDoc(ref, {
+            await setDoc(ref, stripUndefinedDeep({
               ...request,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp()
-            }, { merge: true });
+            }), { merge: true });
           }
         }
 
-        // Emit notifications to Central Coordinators / Admins in Firestore
-        const adminUsers = this.state.users.filter((u) => u.role === 'admin');
-        const adminUids = adminUsers.length > 0 ? adminUsers.map((u) => u.uid) : ['admin-demo-01', 'admin-coordinator'];
-        for (const adminUid of adminUids) {
-          try {
-            const notifRef = doc(collection(db, 'notifications'));
-            await setDoc(notifRef, {
-              id: notifRef.id,
-              recipientUid: adminUid,
-              type: 'case_created',
-              title: `🚨 Emergency Request: ${emergencyCase.patientName}`,
-              message: `New critical emergency (${emergencyCase.caseId}) for ${emergencyCase.patientName} (${emergencyCase.patientAge}y) requiring ${emergencyCase.requiredServices?.join(', ') || 'emergency resources'}.`,
-              relatedCaseId: emergencyCase.caseId,
-              emergencyId: emergencyCase.caseId,
-              isRead: false,
-              createdAt: serverTimestamp()
-            });
-          } catch (notifErr) {
-            console.warn('[CareBridge] Failed to write Firestore notification for admin:', notifErr);
-          }
+        // Emit notification to Central Coordinators / Admins via shared coordinator channel
+        try {
+          const notifRef = doc(collection(db, 'notifications'));
+          await setDoc(notifRef, {
+            id: notifRef.id,
+            recipientUid: 'admin-coordinator',
+            type: 'case_created',
+            title: `🚨 Emergency Request: ${emergencyCase.patientName}`,
+            message: `New critical emergency (${emergencyCase.caseId}) for ${emergencyCase.patientName} (${emergencyCase.patientAge}y) requiring ${emergencyCase.requiredServices?.join(', ') || 'emergency resources'}.`,
+            relatedCaseId: emergencyCase.caseId,
+            emergencyId: emergencyCase.caseId,
+            actorUid: requesterUid,
+            isRead: false,
+            createdAt: serverTimestamp()
+          });
+        } catch (notifErr) {
+          console.warn('[CareBridge] Failed to write Firestore notification for admin:', notifErr);
         }
       } catch (firestoreErr) {
         console.warn('[CareBridge] Firestore save error in createEmergencySubmission (local state preserved):', firestoreErr);
@@ -3260,12 +3403,14 @@ class DataStore {
         availableVehicle.currentStatus = 'on_trip';
       }
 
-      const newTrip: AmbulanceTrip = {
-        tripId: 'TRIP-' + Date.now().toString().slice(-6),
+      const tripId = `TRIP-${req.caseId}`;
+      const newTrip: AmbulanceTrip & { isSos?: boolean } = {
+        tripId,
         requestId: req.requestId,
         caseId: req.caseId,
         patientUid: req.patientUid,
         providerUid: req.providerUid,
+        isSos: Boolean(req.isSos),
         vehicleId: availableVehicle?.vehicleId || 'KA-25-EM-1081',
         vehicleType: availableVehicle?.vehicleType || 'ALS Ambulance',
         driverName: availableVehicle?.driverName || 'Ramesh Patil',
@@ -3273,7 +3418,7 @@ class DataStore {
         pickupLocation: {
           address: req.details.pickupAddress || 'Patient Incident Location',
           city: 'Hubballi',
-          coordinates: req.details.pickupCoordinates
+          ...(req.details.pickupCoordinates ? { coordinates: req.details.pickupCoordinates } : {})
         },
         destinationLocation: {
           address: req.details.destinationAddress || 'Assigned Hospital Emergency Wing',
@@ -3287,7 +3432,7 @@ class DataStore {
         updatedAt: new Date().toISOString()
       };
 
-      this.state.trips.unshift(newTrip);
+      this.state.trips = [newTrip, ...this.state.trips.filter((t) => t.tripId !== tripId && t.caseId !== req.caseId)];
     }
 
     // Check if parent case needs lifecycle advancement
@@ -3610,28 +3755,70 @@ class DataStore {
     if (isFirebaseConfigured && db) {
       try {
         const tripRef = doc(db, 'trips', tripId);
-        void setDoc(tripRef, {
+        void setDoc(tripRef, stripUndefinedDeep({
           ...trip,
           updatedAt: serverTimestamp()
-        }, { merge: true });
+        }), { merge: true }).catch((err) => {
+          console.warn('[updateTripStatus] Firestore trip write warning:', err);
+        });
+
+        if (status === 'completed') {
+          const ambProfile = this.state.ambulanceProfiles[trip.providerUid];
+          if (ambProfile) {
+            void setDoc(doc(db, 'ambulanceProfiles', trip.providerUid), stripUndefinedDeep({
+              vehicles: ambProfile.vehicles,
+              lastUpdated: now
+            }), { merge: true }).catch((err) => {
+              console.warn('[updateTripStatus] Firestore ambulance profile sync notice:', err);
+            });
+          }
+        }
 
         if (parentCase) {
           const caseRef = doc(db, 'cases', parentCase.caseId);
-          void setDoc(caseRef, {
+          void updateDoc(caseRef, stripUndefinedDeep({
             status: parentCase.status,
             serviceStatuses: parentCase.serviceStatuses,
             individualStatuses: parentCase.individualStatuses,
+            sosDispatched: true,
             updatedAt: serverTimestamp()
-          }, { merge: true });
+          })).catch((err) => {
+            console.warn('[updateTripStatus] Firestore case update notice:', err);
+          });
         }
 
         if (linkedReq) {
           const reqRef = doc(db, 'requests', linkedReq.requestId);
-          void setDoc(reqRef, {
-            status: linkedReq.status,
+          void updateDoc(reqRef, stripUndefinedDeep({
+            status: status === 'completed' ? 'COMPLETED' : linkedReq.status,
             responseDetails: linkedReq.responseDetails,
             updatedAt: serverTimestamp()
-          }, { merge: true });
+          })).catch((err) => {
+            console.warn('[updateTripStatus] Firestore request update notice:', err);
+          });
+        }
+
+        for (const rUid of patientRecipientUids) {
+          if (!rUid || rUid === trip.caseId) continue;
+          const notifRef = doc(collection(db, 'notifications'));
+          void setDoc(notifRef, {
+            id: notifRef.id,
+            recipientUid: rUid,
+            type: status === 'completed' ? 'feedback_available' : 'ambulance_updated',
+            title: status === 'completed'
+              ? `Case ${trip.caseId} Completed — Share Feedback`
+              : `Ambulance: ${status.toUpperCase().replace('_', ' ')}`,
+            message: status === 'completed'
+              ? `Ambulance (${trip.vehicleId}) completed the emergency trip and case ${trip.caseId} is now marked completed.`
+              : `Ambulance (${trip.vehicleId}) status updated: ${note || status.replace('_', ' ')}.`,
+            relatedCaseId: trip.caseId,
+            emergencyId: trip.caseId,
+            actorUid: trip.providerUid,
+            isRead: false,
+            createdAt: serverTimestamp()
+          }).catch((err) => {
+            console.warn('[updateTripStatus] Firestore notification notice:', err);
+          });
         }
       } catch (err) {
         console.warn('[updateTripStatus] Firestore sync notice:', err);
@@ -3674,8 +3861,16 @@ class DataStore {
   }
 
   public addClinicalNote(note: ClinicalNote) {
-    this.state.clinicalNotes.unshift(note);
+    this.state.clinicalNotes = [note, ...this.state.clinicalNotes.filter((n) => n.id !== note.id)];
     this.saveState();
+    if (isFirebaseConfigured && db && auth?.currentUser) {
+      void setDoc(doc(db, 'clinicalNotes', note.id), stripUndefinedDeep({
+        ...note,
+        createdAt: note.createdAt || new Date().toISOString()
+      }), { merge: true }).catch((err) => {
+        console.warn('[CareBridge] Failed to sync clinical note to Firestore:', err);
+      });
+    }
   }
 
   // --- Patient Feedback (Completed Cases) ---
@@ -4069,7 +4264,7 @@ export async function createEmergencyCase(
   // 4. Save to Firestore if configured
   if (isFirebaseConfigured && db) {
     try {
-      await setDoc(doc(db, 'cases', caseRecord.caseId), submittedCase);
+      await setDoc(doc(db, 'cases', caseRecord.caseId), stripUndefinedDeep(submittedCase));
     } catch (err: any) {
       console.warn('[CareBridge Firestore] Failed to write case to Firestore:', err);
       throw err;
@@ -4084,7 +4279,7 @@ export async function saveCaseToFirestore(emergencyCase: EmergencyCase): Promise
   dataStore.createCase(submittedCase);
   if (isFirebaseConfigured && db) {
     try {
-      await setDoc(doc(db, 'cases', emergencyCase.caseId), submittedCase);
+      await setDoc(doc(db, 'cases', emergencyCase.caseId), stripUndefinedDeep(submittedCase));
     } catch (err) {
       console.warn('[CareBridge Firestore] Failed to write case to Firestore:', err);
     }
@@ -4186,8 +4381,8 @@ export async function respondToRequestInFirestore(
 ): Promise<boolean> {
   const providerUid = auth?.currentUser?.uid || '';
   const normalizedReason = reason?.trim() || '';
-  if (status === 'rejected' && normalizedReason.length < 3) {
-    throw new Error('A rejection reason of at least three characters is required.');
+  if (status === 'rejected' && normalizedReason.length < 5) {
+    throw new Error('A rejection reason of at least five characters is required.');
   }
 
   // Update local dataStore immediately
@@ -4203,107 +4398,195 @@ export async function respondToRequestInFirestore(
   const providerDirectoryRef = doc(db, 'providerDirectory', providerUid);
   const responseTimestamp = serverTimestamp();
 
-  try {
-    return await runTransaction(db, async (transaction) => {
-      const [requestSnapshot, providerSnapshot, directorySnapshot] = await Promise.all([
-        transaction.get(requestRef),
-        transaction.get(providerRef),
-        transaction.get(providerDirectoryRef)
-      ]);
-      if (!requestSnapshot.exists()) {
-        throw new Error('This resource request is no longer available.');
+  let respondedRequestData: Record<string, any> | null = null;
+  let respondedProviderName = providerUid;
+
+  await runTransaction(db, async (transaction) => {
+    const [requestSnapshot, providerSnapshot, directorySnapshot] = await Promise.all([
+      transaction.get(requestRef),
+      transaction.get(providerRef),
+      transaction.get(providerDirectoryRef)
+    ]);
+    if (!requestSnapshot.exists()) {
+      throw new Error('This resource request is no longer available.');
+    }
+
+    const request = requestSnapshot.data();
+    const provider = providerSnapshot.data();
+    const directory = directorySnapshot.data();
+
+    respondedRequestData = request;
+    const previousStatus = String(request.status);
+    const nextStatus: EmergencyLifecycleStatus = status === 'accepted' ? 'ACCEPTED' : 'REJECTED';
+    const responseDetails = status === 'accepted' ? 'Accepted by provider.' : normalizedReason;
+    const statusEvent = {
+      eventId: statusEventId,
+      eventType: 'request_status',
+      previousStatus,
+      newStatus: nextStatus,
+      updatedByUid: providerUid,
+      userRole: provider?.role || 'provider',
+      timestamp: responseTimestamp,
+      ...(status === 'rejected' ? { reason: normalizedReason } : {}),
+      requestId,
+      resourceType: request.resourceType
+    };
+    const coordinatorUid = typeof request.assignmentCoordinatorUid === 'string' && request.assignmentCoordinatorUid
+      ? request.assignmentCoordinatorUid
+      : 'admin-coordinator';
+
+    const notificationRef = doc(
+      db,
+      'notifications',
+      notificationDocumentId(statusEventId, coordinatorUid)
+    );
+    const providerName = directory?.displayName || provider?.displayName || providerUid;
+    respondedProviderName = providerName;
+
+    transaction.update(requestRef, {
+      status: nextStatus,
+      respondedByUid: providerUid,
+      responseDetails,
+      ...(status === 'rejected' ? { rejectionReason: normalizedReason } : {}),
+      respondedAt: responseTimestamp,
+      updatedAt: responseTimestamp,
+      lastStatusEventId: statusEventId,
+      [`statusHistory.${statusEventId}`]: statusEvent
+    });
+    transaction.set(notificationRef, {
+      id: notificationRef.id,
+      recipientUid: coordinatorUid,
+      type: status === 'accepted' ? 'request_accepted' : 'request_rejected',
+      eventType: 'provider_response',
+      eventId: statusEventId,
+      title: `Resource request ${status}`,
+      message: status === 'accepted'
+        ? `Emergency ${request.caseId}: ${providerName} accepted the ${request.resourceType} request.`
+        : `Emergency ${request.caseId}: ${providerName} rejected the ${request.resourceType} request: ${normalizedReason}`,
+      details: responseDetails,
+      emergencyId: request.caseId,
+      relatedCaseId: request.caseId,
+      relatedRequestId: requestId,
+      resourceType: request.resourceType,
+      resourceDetails: request.details || {},
+      actorUid: providerUid,
+      responseProviderUid: providerUid,
+      isRead: false,
+      createdAt: responseTimestamp
+    });
+  });
+
+  // Post-transaction live sync (outside provider response transaction so strict request rules always succeed)
+  const reqData = respondedRequestData as Record<string, any> | null;
+  if (reqData) {
+    const resourceType = String(reqData.resourceType || '');
+    const caseId = String(reqData.caseId || '');
+    const nowIso = new Date().toISOString();
+
+    if (status === 'accepted') {
+      // 1. Sync decremented stock/fleet profile to Firestore (owner has write access)
+      try {
+        if (['bed', 'icu', 'hospital_admission'].includes(resourceType)) {
+          const hosp = dataStore.state.hospitalProfiles[providerUid];
+          if (hosp) {
+            await setDoc(doc(db, 'hospitalProfiles', providerUid), stripUndefinedDeep({
+              availableBeds: hosp.availableBeds,
+              availableICU: hosp.availableICU,
+              lastUpdated: nowIso
+            }), { merge: true });
+          }
+        } else if (resourceType === 'blood') {
+          const bb = dataStore.state.bloodBankProfiles[providerUid];
+          if (bb) {
+            await setDoc(doc(db, 'bloodBankProfiles', providerUid), stripUndefinedDeep({
+              inventory: bb.inventory,
+              lastUpdated: nowIso
+            }), { merge: true });
+          }
+        } else if (resourceType === 'oxygen') {
+          const oxy = dataStore.state.oxygenProfiles[providerUid];
+          if (oxy) {
+            await setDoc(doc(db, 'oxygenProfiles', providerUid), stripUndefinedDeep({
+              cylindersAvailable: oxy.cylindersAvailable,
+              lastUpdated: nowIso
+            }), { merge: true });
+          }
+        } else if (resourceType === 'ambulance') {
+          const amb = dataStore.state.ambulanceProfiles[providerUid];
+          if (amb) {
+            await setDoc(doc(db, 'ambulanceProfiles', providerUid), stripUndefinedDeep({
+              vehicles: amb.vehicles,
+              lastUpdated: nowIso
+            }), { merge: true });
+          }
+          // Persist newly dispatched AmbulanceTrip to Firestore
+          const trip = dataStore.getTripForCase(caseId) || dataStore.getTripForRequest(requestId);
+          if (trip) {
+            await setDoc(doc(db, 'trips', trip.tripId), stripUndefinedDeep({
+              ...trip,
+              isSos: Boolean(reqData.isSos),
+              updatedAt: serverTimestamp()
+            }), { merge: true });
+          }
+        }
+      } catch (syncErr) {
+        console.warn('[CareBridge] Post-accept profile/trip sync notice:', syncErr);
       }
 
-      const request = requestSnapshot.data();
-      const provider = providerSnapshot.data();
-      const directory = directorySnapshot.data();
-
-      const previousStatus = String(request.status);
-      const nextStatus: EmergencyLifecycleStatus = status === 'accepted' ? 'ACCEPTED' : 'REJECTED';
-      const responseDetails = status === 'accepted' ? 'Accepted by provider.' : normalizedReason;
-      const statusEvent = {
-        eventId: statusEventId,
-        eventType: 'request_status',
-        previousStatus,
-        newStatus: nextStatus,
-        updatedByUid: providerUid,
-        userRole: provider?.role || 'provider',
-        timestamp: responseTimestamp,
-        ...(status === 'rejected' ? { reason: normalizedReason } : {}),
-        requestId,
-        resourceType: request.resourceType
-      };
-      const coordinatorUid = typeof request.assignmentCoordinatorUid === 'string' && request.assignmentCoordinatorUid
-        ? request.assignmentCoordinatorUid
-        : 'admin-coordinator';
-
-      const notificationRef = doc(
-        db,
-        'notifications',
-        notificationDocumentId(statusEventId, coordinatorUid)
-      );
-      const providerName = directory?.displayName || provider?.displayName || providerUid;
-      transaction.update(requestRef, {
-        status: nextStatus,
-        respondedByUid: providerUid,
-        responseDetails,
-        ...(status === 'rejected' ? { rejectionReason: normalizedReason } : {}),
-        respondedAt: responseTimestamp,
-        updatedAt: responseTimestamp,
-        lastStatusEventId: statusEventId,
-        [`statusHistory.${statusEventId}`]: statusEvent
-      });
-      transaction.set(notificationRef, {
-        recipientUid: coordinatorUid,
-        type: status === 'accepted' ? 'request_accepted' : 'request_rejected',
-        eventType: 'provider_response',
-        eventId: statusEventId,
-        title: `Resource request ${status}`,
-        message: status === 'accepted'
-          ? `Emergency ${request.caseId}: ${providerName} accepted the ${request.resourceType} request.`
-          : `Emergency ${request.caseId}: ${providerName} rejected the ${request.resourceType} request: ${normalizedReason}`,
-        details: responseDetails,
-        emergencyId: request.caseId,
-        relatedCaseId: request.caseId,
-        relatedRequestId: requestId,
-        resourceType: request.resourceType,
-        resourceDetails: request.details || {},
-        actorUid: providerUid,
-        responseProviderUid: providerUid,
-        isRead: false,
-        createdAt: responseTimestamp
-      });
-      if (request.caseId) {
+      // 2. Best-effort sync parent case live status & serviceStatuses (allowed for assigned verified provider)
+      if (caseId) {
         try {
-          const caseRef = doc(db, 'cases', request.caseId);
-          const nextCaseStatus = status === 'accepted' ? 'ACCEPTED' : 'UNDER_REVIEW';
-          transaction.update(caseRef, {
+          const parentCase = dataStore.getCase(caseId);
+          const nextCaseStatus = resourceType === 'ambulance' ? 'DISPATCHED' : (parentCase?.status && ['ACCEPTED', 'RESOURCE_CONFIRMED', 'DISPATCHED', 'IN_PROGRESS', 'COMPLETED'].includes(String(parentCase.status)) ? parentCase.status : 'ACCEPTED');
+          const casePatch: Record<string, unknown> = {
             status: nextCaseStatus,
-            ...(status === 'rejected' ? { rejectionReason: normalizedReason } : {}),
-            updatedAt: responseTimestamp
-          });
-        } catch (caseUpdateErr) {
-          console.warn('[CareBridge] Case update in response transaction notice:', caseUpdateErr);
+            updatedAt: serverTimestamp()
+          };
+          if (resourceType === 'ambulance') casePatch.sosDispatched = true;
+          if (parentCase?.serviceStatuses) casePatch.serviceStatuses = stripUndefinedDeep(parentCase.serviceStatuses);
+          if (parentCase?.individualStatuses) casePatch.individualStatuses = stripUndefinedDeep(parentCase.individualStatuses);
+          await updateDoc(doc(db, 'cases', caseId), casePatch);
+        } catch (caseSyncErr) {
+          console.warn('[CareBridge] Post-accept case status sync notice:', caseSyncErr);
         }
       }
-      return true;
-    });
-  } catch (err) {
-    console.warn('[CareBridge] Firestore transaction response fallback to updateDoc:', err);
-    try {
-      await updateDoc(requestRef, {
-        status: status === 'accepted' ? 'ACCEPTED' : 'REJECTED',
-        ...(status === 'rejected' ? { rejectionReason: normalizedReason } : {}),
-        respondedByUid: providerUid,
-        respondedAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      });
-      return true;
-    } catch (fallbackErr) {
-      console.warn('[CareBridge] Direct updateDoc also failed, local state preserved:', fallbackErr);
-      return true;
+    }
+
+    // 3. Notify patient & attendant in Firestore (when real patient accounts, not SOS pseudo-UID)
+    if (caseId) {
+      const parentCase = dataStore.getCase(caseId);
+      const patientRecipients = Array.from(new Set([
+        reqData.patientUid,
+        parentCase?.attendantUid,
+        parentCase?.requesterUid
+      ].filter((u): u is string => typeof u === 'string' && u.length > 0 && u !== caseId && u !== 'sos-public')));
+
+      for (const recipientUid of patientRecipients) {
+        try {
+          const patientNotifRef = doc(collection(db, 'notifications'));
+          await setDoc(patientNotifRef, {
+            id: patientNotifRef.id,
+            recipientUid,
+            type: 'case_updated',
+            title: `${respondedProviderName} ${status === 'accepted' ? 'Accepted' : 'Declined'}`,
+            message: status === 'accepted'
+              ? `Your ${resourceType.toUpperCase()} request for case ${caseId} was accepted by ${respondedProviderName}.`
+              : `Your ${resourceType.toUpperCase()} request for case ${caseId} was declined (${normalizedReason}). Coordinator will reassign.`,
+            relatedCaseId: caseId,
+            emergencyId: caseId,
+            relatedRequestId: requestId,
+            actorUid: providerUid,
+            isRead: false,
+            createdAt: serverTimestamp()
+          });
+        } catch (pNotifErr) {
+          console.warn('[CareBridge] Patient response notification sync notice:', pNotifErr);
+        }
+      }
     }
   }
+
+  return true;
 }
 
 export function subscribeHospitalProfilesFromFirestore(
@@ -4486,37 +4769,83 @@ export function subscribeProviderUpdateRequests(
 export function subscribeNotificationsForUserFromFirestore(
   recipientUid: string,
   onUpdate: (notifications: NotificationItem[]) => void,
-  onError: (message: string) => void
+  onError: (message: string) => void,
+  userRole?: UserRole
 ): Unsubscribe {
   if (!isFirebaseConfigured || !db) {
-    onUpdate(dataStore.getNotifications(recipientUid));
-    return dataStore.subscribe(() => onUpdate(dataStore.getNotifications(recipientUid)));
+    const isAdminUser = userRole === 'admin' || dataStore.getUser(recipientUid)?.role === 'admin';
+    const emitLocal = () => {
+      if (!isAdminUser) {
+        onUpdate(dataStore.getNotifications(recipientUid));
+        return;
+      }
+      const merged = new Map<string, NotificationItem>();
+      [recipientUid, 'admin-coordinator', 'admin-demo-01'].forEach((uid) => {
+        dataStore.getNotifications(uid).forEach((item) => merged.set(item.id, item));
+      });
+      onUpdate(
+        Array.from(merged.values()).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      );
+    };
+    emitLocal();
+    return dataStore.subscribe(emitLocal);
   }
   if (!auth.currentUser || auth.currentUser.uid !== recipientUid) {
     onError('Sign in to load notifications for this account.');
     return () => undefined;
   }
 
-  return onSnapshot(
-    query(collection(db, 'notifications'), where('recipientUid', '==', recipientUid)),
-    (snapshot) => {
-      try {
-        const notifications = snapshot.docs.map((notificationSnapshot) => {
-          const data = notificationSnapshot.data();
-          return {
-            ...data,
-            id: notificationSnapshot.id,
-            createdAt: firestoreDateToIso(data.createdAt)
-          } as NotificationItem;
-        });
-        notifications.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-        onUpdate(notifications);
-      } catch (error) {
-        onError(error instanceof Error ? error.message : 'Notification data is invalid.');
+  const isAdminUser = userRole === 'admin' || dataStore.getUser(recipientUid)?.role === 'admin';
+  const targetRecipients = isAdminUser
+    ? Array.from(new Set([recipientUid, 'admin-coordinator', 'admin-demo-01']))
+    : [recipientUid];
+
+  const buckets = new Map<string, NotificationItem[]>();
+  const emitMerged = () => {
+    const merged = new Map<string, NotificationItem>();
+    buckets.forEach((list) => {
+      list.forEach((item) => merged.set(item.id, item));
+    });
+    const sorted = Array.from(merged.values()).sort(
+      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+    );
+    onUpdate(sorted);
+  };
+
+  const unsubs = targetRecipients.map((targetUid) =>
+    onSnapshot(
+      query(collection(db, 'notifications'), where('recipientUid', '==', targetUid)),
+      (snapshot) => {
+        try {
+          const items = snapshot.docs.map((notificationSnapshot) => {
+            const data = notificationSnapshot.data();
+            return {
+              ...data,
+              id: notificationSnapshot.id,
+              createdAt: firestoreDateToIso(data.createdAt)
+            } as NotificationItem;
+          });
+          buckets.set(targetUid, items);
+          emitMerged();
+        } catch (error) {
+          onError(error instanceof Error ? error.message : 'Notification data is invalid.');
+        }
+      },
+      (error) => {
+        if (targetUid === recipientUid) {
+          onError(`Could not load notifications: ${error.message}`);
+        } else {
+          console.warn(`[CareBridge] Shared inbox (${targetUid}) listener notice:`, error.message);
+        }
       }
-    },
-    (error) => onError(`Could not load notifications: ${error.message}`)
+    )
   );
+
+  return () => {
+    unsubs.forEach((unsub) => {
+      try { unsub(); } catch (e) {}
+    });
+  };
 }
 
 export async function markNotificationReadInFirestore(notificationId: string): Promise<void> {
@@ -4528,26 +4857,194 @@ export async function markNotificationReadInFirestore(notificationId: string): P
   await updateDoc(doc(db, 'notifications', notificationId), { isRead: true });
 }
 
-export async function markAllNotificationsReadInFirestore(recipientUid: string): Promise<void> {
+export async function markAllNotificationsReadInFirestore(
+  recipientUid: string,
+  userRole?: UserRole
+): Promise<void> {
   if (!isFirebaseConfigured || !db) {
     dataStore.markAllNotificationsAsRead(recipientUid);
+    if (userRole === 'admin' || dataStore.getUser(recipientUid)?.role === 'admin') {
+      dataStore.markAllNotificationsAsRead('admin-coordinator');
+      dataStore.markAllNotificationsAsRead('admin-demo-01');
+    }
     return;
   }
   if (!auth.currentUser || auth.currentUser.uid !== recipientUid) {
     throw new Error('Sign in to update notifications for this account.');
   }
-  const unread = await getDocs(query(
-    collection(db, 'notifications'),
-    where('recipientUid', '==', recipientUid),
-    where('isRead', '==', false)
-  ));
-  for (let offset = 0; offset < unread.docs.length; offset += 500) {
+  const isAdminUser = userRole === 'admin' || dataStore.getUser(recipientUid)?.role === 'admin';
+  const targetRecipients = isAdminUser
+    ? Array.from(new Set([recipientUid, 'admin-coordinator', 'admin-demo-01']))
+    : [recipientUid];
+
+  const allUnreadRefs: any[] = [];
+  for (const targetUid of targetRecipients) {
+    try {
+      const unread = await getDocs(query(
+        collection(db, 'notifications'),
+        where('recipientUid', '==', targetUid),
+        where('isRead', '==', false)
+      ));
+      unread.docs.forEach((d) => allUnreadRefs.push(d.ref));
+    } catch (e) {
+      if (targetUid === recipientUid) throw e;
+    }
+  }
+  for (let offset = 0; offset < allUnreadRefs.length; offset += 500) {
     const batch = writeBatch(db);
-    unread.docs.slice(offset, offset + 500).forEach((notificationSnapshot) => {
-      batch.update(notificationSnapshot.ref, { isRead: true });
+    allUnreadRefs.slice(offset, offset + 500).forEach((ref) => {
+      batch.update(ref, { isRead: true });
     });
     await batch.commit();
   }
+}
+
+export function subscribeTripsForProviderFromFirestore(
+  providerUid: string,
+  onUpdate: (trips: AmbulanceTrip[]) => void
+): Unsubscribe {
+  const emitLocal = () => {
+    onUpdate(dataStore.getTrips().filter((t) => t.providerUid === providerUid));
+  };
+  emitLocal();
+  const unsubStore = dataStore.subscribe(emitLocal);
+
+  let unsubFirestore = () => {};
+  if (isFirebaseConfigured && db && auth?.currentUser) {
+    try {
+      unsubFirestore = onSnapshot(
+        query(collection(db, 'trips'), where('providerUid', '==', providerUid)),
+        (snapshot) => {
+          const remoteTrips = snapshot.docs.map((d) => {
+            const raw = d.data();
+            return {
+              ...raw,
+              tripId: typeof raw.tripId === 'string' ? raw.tripId : d.id,
+              createdAt: firestoreDateToIso(raw.createdAt),
+              updatedAt: firestoreDateToIso(raw.updatedAt)
+            } as AmbulanceTrip;
+          });
+          const mergedMap = new Map<string, AmbulanceTrip>();
+          dataStore.state.trips.forEach((t) => mergedMap.set(t.tripId, t));
+          remoteTrips.forEach((t) => mergedMap.set(t.tripId, t));
+          dataStore.state.trips = Array.from(mergedMap.values()).sort(
+            (a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt)
+          );
+          dataStore.saveState();
+          onUpdate(dataStore.getTrips().filter((t) => t.providerUid === providerUid));
+        },
+        (err) => {
+          console.warn('[CareBridge] trips subscription notice:', err.message);
+        }
+      );
+    } catch (e) {}
+  }
+
+  return () => {
+    unsubFirestore();
+    unsubStore();
+  };
+}
+
+export function subscribeTripsForCasesFromFirestore(
+  caseIds: string[],
+  onUpdate: (trips: AmbulanceTrip[]) => void
+): Unsubscribe {
+  const uniqueIds = Array.from(new Set(caseIds.filter(Boolean)));
+  const emitLocal = () => {
+    onUpdate(dataStore.getTrips().filter((t) => uniqueIds.includes(t.caseId)));
+  };
+  emitLocal();
+  const unsubStore = dataStore.subscribe(emitLocal);
+
+  if (!isFirebaseConfigured || !db || !auth?.currentUser || uniqueIds.length === 0) {
+    return unsubStore;
+  }
+
+  const unsubs: Unsubscribe[] = [unsubStore];
+  uniqueIds.forEach((caseId) => {
+    try {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'trips'), where('caseId', '==', caseId)),
+          (snapshot) => {
+            snapshot.docs.forEach((d) => {
+              const raw = d.data();
+              const trip: AmbulanceTrip = {
+                ...(raw as AmbulanceTrip),
+                tripId: typeof raw.tripId === 'string' ? raw.tripId : d.id,
+                createdAt: firestoreDateToIso(raw.createdAt),
+                updatedAt: firestoreDateToIso(raw.updatedAt)
+              };
+              dataStore.state.trips = [
+                trip,
+                ...dataStore.state.trips.filter((t) => t.tripId !== trip.tripId)
+              ];
+            });
+            if (!snapshot.empty) {
+              dataStore.saveState();
+              emitLocal();
+            }
+          },
+          (err) => {
+            console.warn('[CareBridge] case trip listener notice:', err.message);
+          }
+        )
+      );
+    } catch (e) {}
+  });
+
+  return () => {
+    unsubs.forEach((u) => {
+      try { u(); } catch (e) {}
+    });
+  };
+}
+
+export function subscribeClinicalNotesForCaseFromFirestore(
+  caseId: string,
+  onUpdate: (notes: ClinicalNote[]) => void
+): Unsubscribe {
+  const emitLocal = () => {
+    onUpdate(dataStore.getClinicalNotes(caseId));
+  };
+  emitLocal();
+  const unsubStore = dataStore.subscribe(emitLocal);
+
+  let unsubFirestore = () => {};
+  if (isFirebaseConfigured && db && auth?.currentUser && caseId) {
+    try {
+      unsubFirestore = onSnapshot(
+        query(collection(db, 'clinicalNotes'), where('caseId', '==', caseId)),
+        (snapshot) => {
+          const remoteNotes = snapshot.docs.map((d) => {
+            const raw = d.data();
+            return {
+              ...(raw as ClinicalNote),
+              id: typeof raw.id === 'string' ? raw.id : d.id,
+              createdAt: firestoreDateToIso(raw.createdAt)
+            };
+          });
+          const mergedMap = new Map<string, ClinicalNote>();
+          dataStore.state.clinicalNotes.forEach((n) => mergedMap.set(n.id, n));
+          remoteNotes.forEach((n) => mergedMap.set(n.id, n));
+          dataStore.state.clinicalNotes = Array.from(mergedMap.values()).sort(
+            (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+          );
+          dataStore.saveState();
+          emitLocal();
+        },
+        (err) => {
+          console.warn('[CareBridge] clinicalNotes subscription notice:', err.message);
+        }
+      );
+    } catch (e) {}
+  }
+
+  return () => {
+    unsubFirestore();
+    unsubStore();
+  };
 }
 
 // ==========================================
@@ -5275,13 +5772,14 @@ export async function createSosEmergencyCase(
   if (isFirebaseConfigured && db) {
     try {
       const snap = await getDocs(collection(db, 'ambulanceProfiles'));
-      ambulanceProfiles = snap.docs.map((d) => d.data() as AmbulanceProfile);
+      ambulanceProfiles = snap.docs.map((d) => ({
+        ...(d.data() as AmbulanceProfile),
+        uid: (d.data() as AmbulanceProfile).uid || d.id
+      }));
     } catch (e) {
-      console.warn('[CareBridge SOS] Could not query ambulanceProfiles from Firestore, using local store:', e);
+      console.warn('[CareBridge SOS] Could not query ambulanceProfiles from Firestore:', e);
     }
-  }
-
-  if (ambulanceProfiles.length === 0) {
+  } else {
     ambulanceProfiles = dataStore.getAllAmbulanceProfiles();
   }
 
@@ -5386,6 +5884,7 @@ export async function createSosEmergencyCase(
       caseId,
       isSos: true,
       patientUid: caseId,
+      requesterUid: 'sos-public',
       patientName,
       providerUid: matchedAmbulance.uid,
       providerName: matchedAmbulance.providerName,
@@ -5399,35 +5898,47 @@ export async function createSosEmergencyCase(
         },
         destinationAddress: 'Nearest Emergency Care Centre',
         emergencyType: payload.emergencyType,
-        contactPhone: payload.contactPhone?.trim(),
+        ...(payload.contactPhone?.trim() ? { contactPhone: payload.contactPhone.trim() } : {}),
         notes: `🚨 Emergency SOS Request: ${payload.emergencyType}. Pickup coordinates: ${payload.coordinates.lat.toFixed(5)}, ${payload.coordinates.lng.toFixed(5)}`
       },
       status: 'ASSIGNED',
       assignedAt: now,
-      assignmentCoordinatorUid: 'system-sos-dispatcher',
+      assignmentCoordinatorUid: 'admin-coordinator',
       createdAt: now,
       updatedAt: now
     };
   }
 
-  // 4. Save to Firestore if available
+  const sanitizedCaseRecord = stripUndefinedDeep(caseRecord);
+  const sanitizedAssignedRequest = assignedRequest ? stripUndefinedDeep(assignedRequest) : null;
+
+  // 4. Save to Firestore when configured (strip undefined so Firestore setDoc never rejects)
   if (isFirebaseConfigured && db) {
     try {
-      await setDoc(doc(db, 'cases', caseId), caseRecord);
-    } catch (err) {
-      console.warn('[CareBridge SOS] Firestore case write error (local store will preserve state):', err);
+      await setDoc(doc(db, 'cases', caseId), sanitizedCaseRecord);
+    } catch (err: any) {
+      console.error('[CareBridge SOS] Firestore case write failed:', err);
+      const isPermissionError = err?.code === 'permission-denied';
+      return {
+        success: false,
+        caseId: '',
+        requestStatus: 'REQUESTED',
+        error: isPermissionError
+          ? 'Emergency SOS could not be saved to Firestore (permission-denied). Please publish the updated firestore.rules in Firebase Console.'
+          : err?.message || 'Failed to save Emergency SOS case to Firestore. Please check your connection and try again.'
+      };
     }
 
-    if (assignedRequest) {
+    if (sanitizedAssignedRequest) {
       try {
-        await setDoc(doc(db, 'requests', assignedRequest.requestId), assignedRequest);
+        await setDoc(doc(db, 'requests', sanitizedAssignedRequest.requestId), sanitizedAssignedRequest);
       } catch (err) {
-        console.warn('[CareBridge SOS] Firestore request write error:', err);
+        console.error('[CareBridge SOS] Firestore request write error:', err);
       }
     }
 
     // Write notification for assigned ambulance provider
-    if (matchedAmbulance && assignedRequest) {
+    if (matchedAmbulance && sanitizedAssignedRequest) {
       try {
         const notifRef = doc(collection(db, 'notifications'));
         await setDoc(notifRef, {
@@ -5438,7 +5949,7 @@ export async function createSosEmergencyCase(
           title: '🚨 CRITICAL SOS: Emergency Ambulance Request',
           message: `Immediate dispatch requested for ${patientName} (${payload.emergencyType}) at ${address}. Distance: ~${matchedAmbulance.distanceKm.toFixed(2)} km.`,
           relatedCaseId: caseId,
-          relatedRequestId: assignedRequest.requestId,
+          relatedRequestId: sanitizedAssignedRequest.requestId,
           resourceType: 'ambulance',
           isRead: false,
           createdAt: serverTimestamp()
@@ -5470,9 +5981,9 @@ export async function createSosEmergencyCase(
   }
 
   // 5. Update local dataStore
-  dataStore.createCase(caseRecord);
-  if (assignedRequest) {
-    dataStore.createRequest(assignedRequest);
+  dataStore.createCase(sanitizedCaseRecord);
+  if (sanitizedAssignedRequest) {
+    dataStore.createRequest(sanitizedAssignedRequest);
     dataStore.addNotification({
       id: 'notif-sos-amb-' + Date.now(),
       isSos: true,
@@ -5481,7 +5992,7 @@ export async function createSosEmergencyCase(
       title: '🚨 CRITICAL SOS: Emergency Ambulance Request',
       message: `Immediate dispatch requested for ${patientName} (${payload.emergencyType}) at ${address}.`,
       relatedCaseId: caseId,
-      relatedRequestId: assignedRequest.requestId,
+      relatedRequestId: sanitizedAssignedRequest.requestId,
       resourceType: 'ambulance',
       isRead: false,
       createdAt: now
@@ -5572,6 +6083,7 @@ export function subscribeSosCaseLiveStatus(
 
   let unsubFirestoreCase = () => {};
   let unsubFirestoreReq = () => {};
+  let unsubFirestoreTrip = () => {};
 
   if (isFirebaseConfigured && db) {
     try {
@@ -5613,6 +6125,30 @@ export function subscribeSosCaseLiveStatus(
           console.warn('[subscribeSosCaseLiveStatus] Request listener note:', err.message);
         }
       );
+
+      const tripId = `TRIP-${caseId}`;
+      unsubFirestoreTrip = onSnapshot(
+        doc(db, 'trips', tripId),
+        (snap) => {
+          if (snap.exists()) {
+            const raw = snap.data();
+            const remoteTrip: AmbulanceTrip = {
+              ...(raw as AmbulanceTrip),
+              tripId: typeof raw.tripId === 'string' ? raw.tripId : snap.id,
+              createdAt: firestoreDateToIso(raw.createdAt),
+              updatedAt: firestoreDateToIso(raw.updatedAt)
+            };
+            dataStore.state.trips = [
+              remoteTrip,
+              ...dataStore.state.trips.filter((t) => t.tripId !== remoteTrip.tripId)
+            ];
+            emit();
+          }
+        },
+        (err) => {
+          console.warn('[subscribeSosCaseLiveStatus] Trip listener note:', err.message);
+        }
+      );
     } catch (e) {
       console.warn('[subscribeSosCaseLiveStatus] Setup error:', e);
     }
@@ -5622,5 +6158,6 @@ export function subscribeSosCaseLiveStatus(
     unsubStore();
     unsubFirestoreCase();
     unsubFirestoreReq();
+    unsubFirestoreTrip();
   };
 }

@@ -67,7 +67,8 @@ export const Header: React.FC<HeaderProps> = ({
         setNotifications(items);
         setNotificationError(null);
       },
-      setNotificationError
+      setNotificationError,
+      currentUser.role
     );
   }, [currentUser]);
 
@@ -137,7 +138,7 @@ export const Header: React.FC<HeaderProps> = ({
   const markAllRead = async () => {
     if (!currentUser) return;
     try {
-      await markAllNotificationsReadInFirestore(currentUser.uid);
+      await markAllNotificationsReadInFirestore(currentUser.uid, currentUser.role);
       setNotificationError(null);
     } catch (error) {
       setNotificationError(error instanceof Error ? error.message : 'Notifications could not be marked as read.');

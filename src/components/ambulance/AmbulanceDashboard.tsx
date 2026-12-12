@@ -17,7 +17,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { dataStore, respondToRequestInFirestore, subscribeRequestsForProviderFromFirestore } from '../../services/dataService';
+import { dataStore, respondToRequestInFirestore, subscribeRequestsForProviderFromFirestore, subscribeTripsForProviderFromFirestore } from '../../services/dataService';
 import { ProviderRequestsPanel } from '../common/ProviderRequestsPanel';
 import type { AmbulanceProfile, ResourceRequest, AmbulanceTrip, AmbulanceTripStatus, AmbulanceVehicle } from '../../types';
 
@@ -111,10 +111,14 @@ export const AmbulanceDashboard: React.FC = () => {
         setRequestsLoading(false);
       }
     );
+    const unsubscribeTrips = subscribeTripsForProviderFromFirestore(currentUser.uid, (nextTrips) => {
+      setTrips(nextTrips);
+    });
     return () => {
       unsubscribeStore();
       unsubscribeDoc();
       unsubscribeRequests();
+      unsubscribeTrips();
     };
   }, [currentUser]);
 
@@ -136,9 +140,7 @@ export const AmbulanceDashboard: React.FC = () => {
       setSuccessMessage(`Vehicle ${newVehicleId} addition request submitted to Central Coordinator for approval (Pending Review).`);
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (err) {
-      setShowAddVehicle(false);
-      setSuccessMessage(`Vehicle ${newVehicleId} addition request recorded (Pending Review).`);
-      setTimeout(() => setSuccessMessage(null), 4000);
+      window.alert(err instanceof Error ? `Failed to sync vehicle addition to Firestore: ${err.message}` : 'Failed to submit vehicle addition.');
     }
   };
 
@@ -158,8 +160,7 @@ export const AmbulanceDashboard: React.FC = () => {
       setSuccessMessage(`Fleet availability update submitted to Central Coordinator for approval (Pending Review).`);
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (err) {
-      setSuccessMessage(`Fleet availability update recorded (Pending Review).`);
-      setTimeout(() => setSuccessMessage(null), 4000);
+      window.alert(err instanceof Error ? `Failed to sync fleet update to Firestore: ${err.message}` : 'Failed to submit fleet update.');
     }
   };
 

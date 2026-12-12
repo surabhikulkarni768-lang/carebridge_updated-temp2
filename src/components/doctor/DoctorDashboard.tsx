@@ -13,7 +13,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { dataStore, getAssignedCaseForProviderFromFirestore } from '../../services/dataService';
+import { dataStore, getAssignedCaseForProviderFromFirestore, subscribeClinicalNotesForCaseFromFirestore } from '../../services/dataService';
 import { ProviderRequestsPanel } from '../common/ProviderRequestsPanel';
 import type { EmergencyCase, ClinicalNote, ResourceRequest } from '../../types';
 
@@ -68,11 +68,11 @@ export const DoctorDashboard: React.FC = () => {
   }, [providerRequests, currentUser?.uid, caseRefreshKey]);
 
   useEffect(() => {
-    const updateNotes = () => {
-      setClinicalNotes(selectedCase ? dataStore.getClinicalNotes(selectedCase.caseId) : []);
-    };
-    updateNotes();
-    return dataStore.subscribe(updateNotes);
+    if (!selectedCase?.caseId) {
+      setClinicalNotes([]);
+      return;
+    }
+    return subscribeClinicalNotesForCaseFromFirestore(selectedCase.caseId, setClinicalNotes);
   }, [selectedCase?.caseId]);
 
   const handleAddNote = (e: React.FormEvent) => {

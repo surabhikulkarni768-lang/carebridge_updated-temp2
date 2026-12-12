@@ -127,8 +127,7 @@ export const BloodBankDashboard: React.FC = () => {
       setSuccessMessage('Blood inventory update request submitted to Central Coordinator for approval (Pending Review).');
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (e) {
-      setSuccessMessage('Blood inventory update request recorded (Pending Coordinator Review).');
-      setTimeout(() => setSuccessMessage(null), 4000);
+      window.alert(e instanceof Error ? `Failed to sync blood inventory update to Firestore: ${e.message}` : 'Failed to submit blood inventory update.');
     } finally {
       setIsUpdating(false);
     }

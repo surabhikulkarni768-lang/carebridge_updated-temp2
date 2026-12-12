@@ -123,7 +123,7 @@ export const HospitalDashboard: React.FC = () => {
       setSuccessMessage('Bed capacity update request submitted to Central Coordinator for approval (Pending Review).');
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (e) {
-      window.alert('Failed to update availability.');
+      window.alert(e instanceof Error ? `Failed to sync availability to Firestore: ${e.message}` : 'Failed to update availability.');
     } finally {
       setIsUpdating(false);
     }

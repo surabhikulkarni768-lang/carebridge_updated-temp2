@@ -46,6 +46,7 @@ import {
   subscribeCasesForAttendantFromFirestore,
   subscribeFeedbackForPatientFromFirestore,
   subscribeNotificationsForUserFromFirestore,
+  subscribeTripsForCasesFromFirestore,
   subscribeHospitalProfilesFromFirestore,
   subscribeBloodBankProfilesFromFirestore,
   subscribeOxygenProfilesFromFirestore,
@@ -963,14 +964,23 @@ function CareBridgeApp() {
       (items) => {
         setDashboardNotifications(items);
       },
-      () => {}
+      () => {},
+      currentUser.role
     );
 
     return () => {
       unsubFeedback();
       unsubNotifications();
     };
-  }, [currentUser?.uid, linkedPatients]);
+  }, [currentUser?.uid, currentUser?.role, linkedPatients]);
+
+  // Subscribe to live ambulance trips for this user's active cases across devices
+  useEffect(() => {
+    if (!currentUser || casesList.length === 0) return;
+    const caseIds = casesList.map((c) => c.caseId).filter(Boolean);
+    if (caseIds.length === 0) return;
+    return subscribeTripsForCasesFromFirestore(caseIds, () => {});
+  }, [currentUser?.uid, casesList.map((c) => c.caseId).join(',')]);
 
   // Synchronize open dashboard case modal with live casesList updates
   useEffect(() => {

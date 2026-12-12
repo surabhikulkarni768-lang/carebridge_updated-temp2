@@ -127,8 +127,7 @@ export const OxygenDashboard: React.FC = () => {
       setSuccessMessage('Capacity update request submitted to Central Coordinator for approval (Pending Review).');
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (e) {
-      setSuccessMessage('Capacity update request recorded (Pending Coordinator Review).');
-      setTimeout(() => setSuccessMessage(null), 4000);
+      window.alert(e instanceof Error ? `Failed to sync oxygen update to Firestore: ${e.message}` : 'Failed to submit oxygen capacity update.');
     } finally {
       setIsUpdating(false);
     }
